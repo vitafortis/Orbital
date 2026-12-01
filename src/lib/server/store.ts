@@ -1407,3 +1407,63 @@ export function getLibrarySkillFiles(id: string): Record<string, string> {
 	const r = db().prepare('SELECT files FROM library_skills WHERE id = ?').get(id) as { files: string | null } | undefined;
 	return r?.files ? (JSON.parse(r.files) as Record<string, string>) : {};
 }
+
+// ── merging users ──────────────────────────────────────────────────────
+
+export type MergeResult = { sessions: number; accounts: number; github: number; notion: boolean; sso: boolean; password: boolean; role: UserRole };
+
+/**
+ * Merges one user into another, for one person who ended up as two (a password account and a
+ * single sign-on one with another email, say): `into` gets `from`'s sessions, own model
+ * accounts and GitHub connections; their Notion, single sign-on link and password where it
+ * has none of its own; and the higher of their lasting roles. Then `from` is removed. All or
+ * nothing.
+ */
+export function mergeUser(fromId: string, intoId: string): MergeResult {
+	const from = getUser(fromId);
+	const into = getUser(intoId);
+	if (!from || !into) throw new BadRequest('User not found');
+	if (from.id === into.id) throw new BadRequest('Pick another user to merge into');
+	const h = db();
+	const moved = (table: string) => Number(h.prepare(`UPDATE ${table} SET owner_id = ? WHERE owner_id = ?`).run(into.id, from.id).changes);
+	const RANK: Record<UserRole, number> = { viewer: 0, member: 1, admin: 2 };
+	h.exec('BEGIN');
+	try {
+		const result: MergeResult = { sessions: moved('sessions'), accounts: moved('claude_accounts'), github: moved('github_accounts'), notion: false, sso: false, password: false, role: into.baseRole };
+		// Notion's tokens are sealed per person: open with the old, seal with the new.
+		const notion = getNotionConnection(from.id);
+		if (notion && !getNotionConnection(into.id)) {
+			const secret = getNotionSecret(from.id);
+			if (secret) {
+				saveNotionConnection(into.id, secret, notion.expiresAt);
+				result.notion = true;
+			}
+		}
+		if (from.ssoLinked && !into.ssoLinked) {
+			const subject = (h.prepare('SELECT sso_subject FROM users WHERE id = ?').get(from.id) as { sso_subject: string }).sso_subject;
+			linkSso(from.id, null);
+			linkSso(into.id, subject);
+			result.sso = true;
+		}
+		if (from.hasPassword && !into.hasPassword) {
+			h.prepare('UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE id = ?) WHERE id = ?').run(from.id, into.id);
+			result.password = true;
+		}
+		if (RANK[from.baseRole] > RANK[into.baseRole]) {
+			// Set by hand, so the sign-in rules don't take it back at the next sign-in.
+			h.prepare('UPDATE users SET role = ?, role_pinned = 1 WHERE id = ?').run(from.baseRole, into.id);
+			result.role = from.baseRole;
+		}
+		h.prepare('DELETE FROM users WHERE id = ?').run(from.id);
+		h.exec('COMMIT');
+		return result;
+	} catch (err) {
+		h.exec('ROLLBACK');
+		throw err;
+	}
+}
+
+/** Hands someone's own model account or GitHub connection to the organization. */
+export function giveToOrganization(what: 'model' | 'github', id: string): boolean {
+	return db().prepare(`UPDATE ${what === 'model' ? 'claude_accounts' : 'github_accounts'} SET owner_id = NULL WHERE id = ?`).run(id).changes > 0;
+}

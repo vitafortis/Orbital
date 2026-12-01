@@ -169,3 +169,21 @@ test('single sign-on links by the provider’s ID: a new email there is the same
 	// Nor can a renamed identity take an email someone else has.
 	assert.throws(() => store.upsertExternalUser({ email: 'ops@ironclad.com', name: null, source: 'oidc', role: 'member', subject: sub }), /another Orbital user/);
 });
+
+test('merging one person who ended up as two: the kept user gets everything, the other goes', () => {
+	const local = store.createUser({ email: 'nathan@armistice.test', passwordHash: 'h' });
+	store.setUserRole(local.id, 'admin', false);
+	const sso = store.upsertExternalUser({ email: 'nathan@ironclad.test', name: 'Nathan', source: 'oidc', role: 'member', subject: 'https://idp#n1' });
+	const acct = store.createAccount({ name: 'My Max', kind: 'subscription', config: {}, secrets: {}, ownerId: local.id });
+	const r = store.mergeUser(local.id, sso.id);
+	assert.deepEqual([r.accounts, r.password, r.sso, r.role], [1, true, false, 'admin']);
+	assert.equal(store.getUser(local.id), undefined, 'removed');
+	const kept = store.getUser(sso.id)!;
+	assert.deepEqual([kept.baseRole, kept.rolePinned, kept.hasPassword, kept.ssoLinked], ['admin', true, true, true]);
+	assert.equal(store.getAccount(acct.id)!.ownerId, sso.id);
+	assert.throws(() => store.mergeUser(sso.id, sso.id), /another user/);
+	store.giveToOrganization('model', acct.id);
+	assert.equal(store.getAccount(acct.id)!.ownerId, null);
+	assert.equal(deny(admin, 'POST', '/api/model-accounts/their-claude/organization'), null, 'admins hand people’s own to the organization');
+	assert.match(deny(member, 'POST', '/api/model-accounts/their-claude/organization')!, /someone else's/);
+});
