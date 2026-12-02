@@ -9,8 +9,9 @@
  */
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getGithubAccount, getGithubToken, listSessions } from '../store.ts';
-import type { Session } from '../../types.ts';
+import { repoAccess } from '../github.ts';
+import { getGithubAccount, getGithubToken, listGithubAccounts, listSessions, updateSession } from '../store.ts';
+import type { GithubAccount, Session } from '../../types.ts';
 import { metaDir } from './storage.ts';
 
 const IN_CONTAINER = '/session/.orb';
@@ -38,11 +39,20 @@ function write(path: string, text: string) {
 	chmodSync(path, 0o600);
 }
 
+/**
+ * The GitHub connection a session acts as. A shared session never gets someone's own: everyone
+ * who runs it would push as them. (Older sessions that became shared can still name one.)
+ */
+export function sessionGithub(s: Pick<Session, 'githubAccountId'> & { shared?: boolean }): GithubAccount | undefined {
+	const account = s.githubAccountId ? getGithubAccount(s.githubAccountId) : undefined;
+	return account && !(s.shared && account.ownerId) ? account : undefined;
+}
+
 /** Writes (or, without a GitHub account, removes) the session's credential files. */
-export function writeGithubCredentials(s: Pick<Session, 'id' | 'githubAccountId'>, opts: { remove?: boolean } = {}) {
+export function writeGithubCredentials(s: Pick<Session, 'id' | 'githubAccountId'> & { shared?: boolean }, opts: { remove?: boolean } = {}) {
 	const dir = metaDir(s.id);
 	if (!existsSync(dir)) return;
-	const account = !opts.remove && s.githubAccountId ? getGithubAccount(s.githubAccountId) : undefined;
+	const account = opts.remove ? undefined : sessionGithub(s);
 	const token = account ? getGithubToken(account.id) : undefined;
 	const ghDir = join(dir, 'gh');
 	if (!account || !token) {
@@ -63,5 +73,24 @@ export function writeGithubCredentials(s: Pick<Session, 'id' | 'githubAccountId'
 export function refreshGithubCredentials(githubAccountId: string) {
 	for (const s of listSessions()) {
 		if (s.githubAccountId === githubAccountId && (s.status === 'running' || s.status === 'starting')) writeGithubCredentials(s);
+	}
+}
+
+/**
+ * A shared session without an organization GitHub connection (none, or someone's own) gets the
+ * organization's one that can reach its repo, as New session would pick, before it starts.
+ * Nothing found (or GitHub unreachable): it starts without, and says so.
+ */
+export async function pickOrgGithub(s: Session) {
+	if (!s.repoFullName || sessionGithub(s)) return;
+	const org = listGithubAccounts().filter((a) => !a.ownerId);
+	if (!org.length) return;
+	try {
+		const best = (await repoAccess(s.repoFullName, org)).tokens.find((t) => t.ok);
+		if (!best) return;
+		updateSession(s.id, { githubAccountId: best.accountId });
+		s.githubAccountId = best.accountId;
+	} catch (err) {
+		console.error(`[orbital] picking a GitHub connection for ${s.name}:`, err instanceof Error ? err.message : err);
 	}
 }

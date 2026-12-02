@@ -19,9 +19,10 @@ import {
 	startContainer,
 	stopContainer
 } from '../docker.ts';
-import { Conflict, NotFound } from '../http.ts';
+import { BadRequest, Conflict, NotFound } from '../http.ts';
 import {
 	deleteSession as deleteSessionRow,
+	getAccount,
 	getGitIdentity,
 	getGithubAccount,
 	containerNamesInUse,
@@ -37,7 +38,7 @@ import { accessNote, githubAccess } from '#lib/github-access.ts';
 import { agentSetup, supportsRemoteControl, type AgentSetup } from '../providers.ts';
 import { accountRel, backing, conversationsDir, ensureDirs, metaDir, mountSpec, sessionRel } from './storage.ts';
 import { AWS_ENV, writeAwsCredentials } from './aws.ts';
-import { GIT_ENV, writeGithubCredentials } from './github.ts';
+import { GIT_ENV, pickOrgGithub, sessionGithub, writeGithubCredentials } from './github.ts';
 import { writeSessionMcp } from './mcp.ts';
 import { installLibrarySkills } from '../skills-library.ts';
 import { hasConversations } from './transcripts.ts';
@@ -97,8 +98,8 @@ export function parseEnvLines(text: string): string[] {
 // Without a GitHub account git has no identity, and every commit would fail.
 const FALLBACK_IDENTITY = { name: 'Claude', email: 'noreply@anthropic.com' };
 
-function githubEnv(accountId: string | null): string[] {
-	const account = accountId && getGithubAccount(accountId) ? accountId : null;
+function githubEnv(s: Pick<Session, 'githubAccountId' | 'shared'>): string[] {
+	const account = sessionGithub(s)?.id;
 	const who = (account && getGitIdentity(account)) || FALLBACK_IDENTITY;
 	return [
 		// The token itself is in files kept current while the session runs (see ./github.ts).
@@ -111,14 +112,19 @@ function githubEnv(accountId: string | null): string[] {
 	];
 }
 
+/** For a shared session without GitHub: nobody's own sign-in belongs in it. */
+export const SHARED_NO_GITHUB =
+	"This session is shared: everyone in the organization can use it, and it has no GitHub access. Don't ask anyone to sign in to GitHub here with their own account (gh auth login, a personal token): everyone using this session would then act as them. If you need GitHub, say so: whoever runs this session can pick one of the organization's GitHub connections in its panel, and you get it at once.";
+
 /**
- * What Orbital adds to Claude's system prompt: the Library's reply style, and what its GitHub
- * access can't do (a read-only GitHub App), so it doesn't spend turns trying to push.
+ * What Orbital adds to Claude's system prompt: the Library's reply style, what its GitHub
+ * access can't do (a read-only GitHub App), so it doesn't spend turns trying to push, and, in a
+ * shared session without GitHub, not to ask for anyone's own.
  */
-export function systemPromptFor(s: Pick<Session, 'githubAccountId'>): string | null {
+export function systemPromptFor(s: Pick<Session, 'githubAccountId' | 'shared'>): string | null {
 	const replyStyle = getReplyStyle();
-	const github = s.githubAccountId ? getGithubAccount(s.githubAccountId) : undefined;
-	const parts = [replyStyle.enabled ? replyStyle.text : null, github ? accessNote(githubAccess(github)) : null].filter(Boolean);
+	const github = sessionGithub(s);
+	const parts = [replyStyle.enabled ? replyStyle.text : null, github ? accessNote(githubAccess(github)) : s.shared ? SHARED_NO_GITHUB : null].filter(Boolean);
 	return parts.length ? parts.join('\n\n') : null;
 }
 
@@ -166,7 +172,7 @@ function containerSpec(s: Session, settings: Settings, agent: AgentSetup, mounts
 		...(s.permissionMode === 'bypassPermissions' ? ['ORB_BYPASS_PERMISSIONS=1'] : []),
 		...parseEnvLines(settings.extraEnv),
 		...agent.env,
-		...githubEnv(s.githubAccountId)
+		...githubEnv(s)
 	];
 	return {
 		Image: agent.image,
@@ -205,6 +211,11 @@ export async function startSession(id: string, launch?: LaunchMode): Promise<Ses
 		const settings = getSettings();
 		const b = await backing();
 		ensureDirs(accountRel(s.accountId), `${sessionRel(id)}/home`, `${sessionRel(id)}/repo`, `${sessionRel(id)}/.orb`);
+		if (s.shared) {
+			// The organization's: nobody's own model account, and an organization GitHub connection.
+			if (getAccount(s.accountId)?.ownerId) throw new BadRequest("This shared session runs on someone's own model account. Pick one of the organization's in its panel.");
+			await pickOrgGithub(s);
+		}
 		writeGithubCredentials(s);
 		await writeAwsCredentials(s);
 		const agent = agentSetup(s.accountId); // fails early if the account is gone

@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { accountForSession, githubAccountForSession } from '#lib/server/owned.ts';
-import { canChangeSetup } from '#lib/access.ts';
+import { canChangeSetup, canControl } from '#lib/access.ts';
 import { BadRequest, body, Forbidden, handler, NotFound } from '#lib/server/http.ts';
 import { AGENT_LABEL, AGENT_PERMISSION_MODES } from '#lib/providers.ts';
 import { parseAwsProfileIds, parseModel, parseName, parsePermissionMode } from '#lib/server/sessions/input.ts';
@@ -22,17 +22,22 @@ export const GET: RequestHandler = handler(({ params }) => json(load(params.id))
 /** What a session runs as and with: its owner's to change, or an admin's for a shared session. */
 const SETUP = ['model', 'permissionMode', 'remoteControl', 'awsProfileIds', 'accountId', 'githubAccountId', 'watchable'];
 
+/** On a shared session, anyone who runs it may switch these, among the organization's (never their own). */
+const ORG_PICK = ['accountId', 'githubAccountId'];
+
 /**
  * Settings that apply from the next launch (Restart Claude, or Stop then Start), and sharing.
- * Anyone who can control it may rename it; its setup is for whoever canChangeSetup; making it
- * shared (the organization's) or not is for admins.
+ * Anyone who can control it may rename it, and on a shared session pick its model account and
+ * GitHub connection from the organization's; the rest of its setup is for whoever
+ * canChangeSetup; making it shared (the organization's) or not is for admins.
  */
 export const PATCH: RequestHandler = handler(async ({ params, request, locals }) => {
 	const s = load(params.id);
 	const b = await body(request);
 	const who = locals.user;
-	if (SETUP.some((k) => k in b) && !canChangeSetup(who, s)) {
-		throw new Forbidden(s.shared ? "This is a shared session: only an admin changes what it runs as." : "Only the person who started this session (or an admin) can change what it runs as.");
+	const orgPick = s.shared && canControl(who, s) && SETUP.filter((k) => k in b).every((k) => ORG_PICK.includes(k));
+	if (SETUP.some((k) => k in b) && !canChangeSetup(who, s) && !orgPick) {
+		throw new Forbidden(s.shared ? "This is a shared session: you can pick its model account and GitHub connection from the organization's; an admin changes the rest." : "Only the person who started this session (or an admin) can change what it runs as.");
 	}
 	if ('shared' in b && who?.role !== 'admin') throw new Forbidden('Only an admin can share a session with everyone, or stop sharing it');
 	const patch: Parameters<typeof updateSession>[1] = {};
