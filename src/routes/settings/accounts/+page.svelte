@@ -174,13 +174,22 @@
 		}
 	}
 
+	/** An account check; signed in again, it also says which sessions' agents restarted for it. */
+	type Checked = ModelAccount & { refreshed?: { restarted: string[]; later: string[] } };
+	function refreshedNote(r: Checked): string | undefined {
+		const f = r.refreshed;
+		if (!f || (!f.restarted.length && !f.later.length)) return undefined;
+		const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+		return [f.restarted.length ? `Restarted the agent in ${list(f.restarted)}, on its newest conversation.` : '', f.later.length ? `${list(f.later)} will restart once ${f.later.length === 1 ? 'it finishes' : 'they finish'} working.` : ''].filter(Boolean).join(' ');
+	}
+
 	async function finishLogin() {
 		const a = login;
 		if (!a) return;
 		finishing = true;
 		try {
-			const r = await api.del<ModelAccount>(`/api/model-accounts/${a.id}/login`);
-			if (r.status === 'signed_in') toast('success', `Signed in${r.email ? ` as ${r.email}` : ''}`);
+			const r = await api.del<Checked>(`/api/model-accounts/${a.id}/login`);
+			if (r.status === 'signed_in') toast('success', `Signed in${r.email ? ` as ${r.email}` : ''}`, refreshedNote(r));
 			else toast('info', 'Not signed in yet', 'Run the sign-in again whenever you like.');
 		} catch (err) {
 			toast('error', "Couldn't check the sign-in", errorMessage(err));
@@ -272,8 +281,8 @@
 	async function check(a: ModelAccount) {
 		checking = a.id;
 		try {
-			const r = await api.post<ModelAccount>(`/api/model-accounts/${a.id}/check`);
-			if (r.status === 'signed_in') toast('success', `${a.name} works`, r.email ?? undefined);
+			const r = await api.post<Checked>(`/api/model-accounts/${a.id}/check`);
+			if (r.status === 'signed_in') toast('success', `${a.name} works`, refreshedNote(r) ?? r.email ?? undefined);
 			else if (r.status === 'signed_out') toast('error', ACCOUNT_KINDS[a.kind].signIn ? `${a.name} isn't signed in` : `${a.name} doesn't work`);
 			else toast('info', `Couldn't tell whether ${a.name} works`);
 		} catch (err) {

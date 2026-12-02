@@ -11,6 +11,7 @@ import { extractLinks, findRcUrl, paneState, parseProbe } from '#lib/pane.ts';
 import { checkPr } from './prs.ts';
 import { deleteSession, reconcile, runningContainer, stopSession } from './runtime.ts';
 import { enforceExpiry, expiryTimes } from './expiry.ts';
+import { restartPending } from './relogin.ts';
 import { metaDir } from './storage.ts';
 import { latestExcerpt, latestSummary } from './transcripts.ts';
 import { openTodos } from './todos.ts';
@@ -98,6 +99,8 @@ async function pollOnce() {
 	}
 	live.clear();
 	for (const r of results) live.set(r.id, r);
+	// Sessions whose account signed in again while their agent was working: restart them now.
+	void restartPending(results);
 	const list = [...live.values()];
 	for (const fn of listeners) fn(list);
 }
@@ -123,6 +126,9 @@ export function pokeLive() {
 	if (timer) clearTimeout(timer);
 	void loop();
 }
+
+/** A session's state at the last poll (working, waiting, idle…). */
+export const liveState = (id: string) => live.get(id)?.state;
 
 export function liveSnapshot(): SessionLive[] {
 	return [...live.values()];
