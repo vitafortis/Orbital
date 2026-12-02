@@ -209,6 +209,8 @@ export interface Session {
 	shared: boolean;
 	/** Its owner lets everyone watch it, whatever Sign-in & users says about other people's sessions. */
 	watchable: boolean;
+	/** Put away: stopped, kept (expiry doesn't delete it), and out of the sidebar and the lists. Starting it brings it back. */
+	archivedAt: string | null;
 	/** Docker container name: orbital-<repo>, with -2, -3… for more sessions on one repo. */
 	containerName: string;
 	kind: SessionKind;

@@ -22,7 +22,7 @@ const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0
 
 /** When expiry stops or deletes the session, if it will. */
 export function expiryTimes(
-	s: Pick<Session, 'id' | 'status' | 'lastStartedAt' | 'stoppedAt' | 'createdAt'>,
+	s: Pick<Session, 'id' | 'status' | 'lastStartedAt' | 'stoppedAt' | 'createdAt'> & { archivedAt?: string | null },
 	live: Pick<SessionLive, 'state' | 'summary'>,
 	settings: Pick<Settings, 'idleStopHours' | 'deleteStoppedDays'>
 ): { stopsAt: string | null; deletesAt: string | null } {
@@ -32,7 +32,8 @@ export function expiryTimes(
 		const active = Math.max(time(live.summary?.updatedAt), time(s.lastStartedAt), lastInput.get(s.id) ?? 0);
 		stopsAt = new Date(active + settings.idleStopHours * HOUR).toISOString();
 	}
-	if ((s.status === 'stopped' || s.status === 'error') && settings.deleteStoppedDays > 0) {
+	// Archived: put away to keep, so expiry leaves it.
+	if ((s.status === 'stopped' || s.status === 'error') && settings.deleteStoppedDays > 0 && !s.archivedAt) {
 		const since = time(s.stoppedAt) || time(s.lastStartedAt) || time(s.createdAt);
 		deletesAt = new Date(since + settings.deleteStoppedDays * DAY).toISOString();
 	}

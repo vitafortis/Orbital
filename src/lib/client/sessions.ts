@@ -24,6 +24,16 @@ export async function stopSession(s: Pick<Session, 'id' | 'name'>) {
 	}
 }
 
+/** Archives a session (stopping it if it runs), or brings it back: kept, out of the sidebar and the lists. */
+export async function archiveSession(s: Pick<Session, 'id' | 'name'>, archived = true) {
+	try {
+		upsertSession(await api.post<Session>(`/api/sessions/${s.id}/archive`, { archived }));
+		toast('success', archived ? `Archived ${s.name}` : `${s.name} is back`, archived ? 'Kept, out of the way: Sessions → Archived. Expiry leaves it.' : undefined);
+	} catch (err) {
+		toast('error', archived ? `Couldn't archive ${s.name}` : `Couldn't bring ${s.name} back`, errorMessage(err));
+	}
+}
+
 /** Restarts the agent inside the running container (new, continue, or a chosen conversation). */
 export async function relaunchAgent(s: Pick<Session, 'id' | 'name' | 'agent'>, launch?: Launch) {
 	const agent = AGENT_LABEL[s.agent];

@@ -45,3 +45,10 @@ test('what is due is stopped or deleted; a failure is left for the next poll', a
 	const later = await enforceExpiry([{ id: 'd', name: 'd', stopsAt: at(now - 1), deletesAt: null }], { stop: async () => done.push('stop d'), remove: async () => {} }, now + 6 * 60_000);
 	assert.deepEqual(later.stopped, ['d']);
 });
+
+test('an archived session is kept: expiry never deletes it', () => {
+	const stopped = { id: 'arch', status: 'stopped' as const, lastStartedAt: null, stoppedAt: at(now - 30 * 24 * H), createdAt: at(now - 40 * 24 * H) };
+	const live = { state: 'unknown' as const, summary: null };
+	assert.ok(expiryTimes(stopped, live, settings).deletesAt, 'not archived: due');
+	assert.equal(expiryTimes({ ...stopped, archivedAt: at(now - 20 * 24 * H) }, live, settings).deletesAt, null);
+});

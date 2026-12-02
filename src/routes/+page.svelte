@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { ArrowLeft, ChevronRight, Play, Plus, RotateCcw, Trash2, Wand } from '@lucide/svelte';
+	import { Archive, ArchiveRestore, ArrowLeft, ChevronRight, Play, Plus, RotateCcw, Trash2, Wand } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { repoLabel } from '#lib/launch.ts';
@@ -10,7 +10,7 @@
 	import SessionCard from '#lib/components/SessionCard.svelte';
 	import StateDot from '#lib/components/StateDot.svelte';
 	import { ago, plural, until } from '#lib/client/format.ts';
-	import { deleteSession, startSession } from '#lib/client/sessions.ts';
+	import { archiveSession, deleteSession, startSession } from '#lib/client/sessions.ts';
 	import { useSessions } from '#lib/client/state.svelte.ts';
 	import { canChangeSetup, canControl, canStartSessions } from '#lib/access.ts';
 	import { displayState, sortByRecency } from '#lib/session-state.ts';
@@ -30,7 +30,10 @@
 	const list = $derived(scope === 'mine' && others ? shown.list.filter(isMine) : shown.list);
 
 	// Newest top-left to oldest bottom-right, whatever the state, so cards stay where you last saw them.
-	const ordered = $derived(sortByRecency(list, shown.live));
+	const sorted = $derived(sortByRecency(list, shown.live));
+	// Archived sessions have their own folded section at the bottom.
+	const ordered = $derived(sorted.filter((s) => !s.archivedAt));
+	const archived = $derived(sorted.filter((s) => s.archivedAt));
 	// Offline: no container to talk to, either stopped or failed to start.
 	const isOffline = (s: Session) => s.status === 'stopped' || s.status === 'error';
 	const online = $derived(ordered.filter((s) => !isOffline(s)));
@@ -53,6 +56,8 @@
 	onMount(() => {
 		try {
 			for (const id of ['online', 'offline']) folded[id] = localStorage.getItem(`orb.overview.${id}`) === '0';
+			// Archived starts folded: open it when you're looking for something.
+			folded.archived = localStorage.getItem('orb.overview.archived') !== '1';
 			if (localStorage.getItem('orb.overview.scope') === 'mine') scope = 'mine';
 		} catch {}
 	});
@@ -158,7 +163,36 @@
 								{#if shown.live[s.id]?.deletesAt}<span class="hidden text-xs text-warning sm:block" title="Deleted at {new Date(shown.live[s.id]!.deletesAt!).toLocaleString()} (Settings → General)">· deleted {until(shown.live[s.id]?.deletesAt)}</span>{/if}
 								{#if canControl(page.data.viewer, s)}
 									<button class="btn btn-secondary btn-sm" title="Start and continue the newest conversation" onclick={() => startSession(s)}><Play />{failed ? 'Retry' : 'Resume'}</button>
-									{#if canChangeSetup(page.data.viewer, s)}<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Delete" onclick={() => deleteSession(s, '')}><Trash2 /></button>{/if}
+									{#if canChangeSetup(page.data.viewer, s)}
+										<button class="btn btn-ghost btn-icon btn-sm" title="Archive: keep it, out of the sidebar and this list" onclick={() => archiveSession(s)}><Archive /></button>
+										<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Delete" onclick={() => deleteSession(s, '')}><Trash2 /></button>
+									{/if}
+								{/if}
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</section>
+		{/if}
+
+		{#if archived.length}
+			<!-- Put away to keep: not in the sidebar, and expiry leaves them. -->
+			<section>
+				{@render heading('archived', `Archived · ${plural(archived.length, 'session')}`)}
+				{#if !folded.archived}
+					<div class="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+						{#each archived as s (s.id)}
+							{@const sum = shown.live[s.id]?.summary}
+							<div class="card flex items-center gap-3 px-4 py-3">
+								<Archive class="size-3.5 shrink-0 text-muted-foreground" />
+								<a href="/s/{s.id}" class="min-w-0 flex-1">
+									<span class="block truncate text-[0.8125rem] font-medium hover:text-primary">{s.name}</span>
+									<span class="block truncate text-xs text-muted-foreground">{repoLabel(s)}{#if sum?.title} · {sum.title}{/if}</span>
+								</a>
+								<span class="hidden text-xs text-muted-foreground sm:block" title="Archived {new Date(s.archivedAt!).toLocaleString()}">archived {ago(s.archivedAt)}</span>
+								{#if canChangeSetup(page.data.viewer, s)}
+									<button class="btn btn-secondary btn-sm" title="Back to the lists and the sidebar, stopped" onclick={() => archiveSession(s, false)}><ArchiveRestore />Unarchive</button>
+									<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Delete" onclick={() => deleteSession(s, '')}><Trash2 /></button>
 								{/if}
 							</div>
 						{/each}
