@@ -1,5 +1,7 @@
 <script lang="ts">
 	import {
+		Pin,
+		PinOff,
 		Users,
 		ArrowDown,
 		ArrowDownToLine,
@@ -60,7 +62,7 @@
 	import PanelSection from '#lib/components/PanelSection.svelte';
 	import { CLAUDE_ALIASES, modelLabel } from '#lib/models.ts';
 	import { findQuestion, type Question } from '#lib/pane.ts';
-	import { confirmAction, deletedHere, sessions, toast, upsertSession, useSessions } from '#lib/client/state.svelte.ts';
+	import { confirmAction, deletedHere, pins, sessions, toast, togglePin, upsertSession, useSessions } from '#lib/client/state.svelte.ts';
 	import { canChangeSetup, canControl } from '#lib/access.ts';
 	import { displayState, glowClass } from '#lib/session-state.ts';
 	import { repoLabel, sessionWorkdir } from '#lib/launch.ts';
@@ -116,6 +118,32 @@
 	const mine = $derived(!!s.ownerId && s.ownerId === page.data.viewer?.id);
 	/** "Sam's", or "its owner's" when we don't know them. */
 	const whose = $derived(data.ownerName ? `${data.ownerName}'s` : "its owner's");
+	// The "runs as" line under the top bar only when it warns: someone's own account on a
+	// shared session, or someone else's session. Otherwise it's in the panel's Overview.
+	const runsAsWarns = $derived.by(() => {
+		const r = data.runsAs;
+		if (!r) return false;
+		return s.shared ? !!(r.model?.own || r.github?.own || !r.github) : !mine;
+	});
+	const pinnedHere = $derived(pins.ids.includes(s.id));
+	// The panel's tabs; this browser remembers the last one.
+	type PanelTab = 'overview' | 'history' | 'settings';
+	const panelTabs = $derived<{ id: PanelTab; label: string }[]>([{ id: 'overview', label: 'Overview' }, ...(isClaude ? [{ id: 'history' as const, label: 'History' }] : []), { id: 'settings', label: 'Settings' }]);
+	let panelTab = $state<PanelTab>('overview');
+	$effect(() => {
+		try {
+			const t = localStorage.getItem('orb.panelTab');
+			if (t === 'overview' || t === 'history' || t === 'settings') panelTab = t;
+		} catch {}
+	});
+	// History is for Claude sessions: anywhere else, the remembered tab falls back to Overview.
+	const tab = $derived(panelTabs.some((t) => t.id === panelTab) ? panelTab : 'overview');
+	function setPanelTab(t: PanelTab) {
+		panelTab = t;
+		try {
+			localStorage.setItem('orb.panelTab', t);
+		} catch {}
+	}
 	let mode = $state<'claude' | 'shell'>('claude');
 	// The Read tab: the conversation formatted, over the terminal (which stays connected under it).
 	// This browser remembers it, so a phone can open on it.
@@ -369,102 +397,109 @@
 	<NamesOnly session={s} owner={data.ownerName} />
 {:else}
 <div class="flex h-full min-h-0 flex-col">
-	<!-- Header -->
-	<header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2 sm:px-4">
-		<StateDot state={view} />
-		<!-- On phones the title gets its own row; the controls wrap below it. -->
-		<div class="min-w-0 flex-1 max-sm:basis-[calc(100%-1.25rem)]">
-			{#if renaming}
-				<input
-					class="-my-0.5 -ml-1.5 h-6 w-full max-w-md rounded-md border border-primary/60 bg-background px-1.5 text-[0.9375rem] leading-tight font-semibold tracking-tight outline-none"
-					aria-label="Session name"
-					maxlength="80"
-					bind:value={newName}
-					use:focusSelect
-					onblur={saveName}
-					onkeydown={(e) => {
-						if (e.key === 'Enter') saveName();
-						else if (e.key === 'Escape') renaming = false;
-					}}
-				/>
-			{:else}
-				<h1 class="group flex min-w-0 items-center gap-1.5">
-					<button type="button" class="truncate text-left text-[0.9375rem] leading-tight font-semibold tracking-tight" title={control ? 'Rename' : s.name} onclick={() => control && startRename()}>{s.name}</button>
-					{#if control}<button type="button" class="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:hidden" title="Rename" aria-label="Rename session" onclick={startRename}><Pencil class="size-3.5" /></button>{/if}
-				</h1>
-			{/if}
-			<p class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-				<span class="truncate">{repoLabel(s)}</span>
-				{#if git?.branch ?? s.newBranch ?? s.baseBranch}
-					<GitBranch class="size-3 shrink-0" /><span class="truncate font-mono text-[0.6875rem]">{git?.branch ?? s.newBranch ?? s.baseBranch}</span>
-				{/if}
-			</p>
-		</div>
-		<span class="max-md:hidden"><SessionTags session={s} /></span>
-		<span class="max-sm:hidden"><StateBadge state={view} /></span>
-
-		{#if running || isClaude}
-			<div class="flex rounded-lg border border-border bg-background p-0.5 text-xs">
-				{#if running}
-					<button class="flex items-center gap-1.5 rounded-md px-2.5 py-1 {!reading && mode === 'claude' ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground'}" onclick={() => show('claude')}><TerminalSquare class="size-3.5" /><span class="max-sm:hidden">{agentName}</span></button>
-					{#if control}<button class="flex items-center gap-1.5 rounded-md px-2.5 py-1 {!reading && mode === 'shell' ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground'}" onclick={() => show('shell')}><SquareTerminal class="size-3.5" /><span class="max-sm:hidden">Shell</span></button>{/if}
-				{/if}
-				{#if isClaude}
-					<button class="flex items-center gap-1.5 rounded-md px-2.5 py-1 {reading ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground'}" title="The conversation, formatted" onclick={() => show(reading && !running ? 'claude' : 'read')}><BookOpen class="size-3.5" /><span class="max-sm:hidden">Read</span></button>
+	<!-- Top bar, two rows: the session and what you do to it; then the views, and the facts about it. -->
+	<header class="shrink-0 border-b border-border bg-surface">
+		<div class="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 pt-2.5 pb-1.5 sm:px-4">
+			<div class="min-w-0 flex-1 max-sm:basis-full">
+				{#if renaming}
+					<input
+						class="-my-0.5 -ml-1.5 h-7 w-full max-w-md rounded-md border border-primary/60 bg-background px-1.5 text-base leading-tight font-semibold tracking-tight outline-none"
+						aria-label="Session name"
+						maxlength="80"
+						bind:value={newName}
+						use:focusSelect
+						onblur={saveName}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') saveName();
+							else if (e.key === 'Escape') renaming = false;
+						}}
+					/>
+				{:else}
+					<h1 class="group flex min-w-0 items-center gap-1.5">
+						<button type="button" class="truncate text-left text-base leading-tight font-semibold tracking-tight" title={control ? 'Rename' : s.name} onclick={() => control && startRename()}>{s.name}</button>
+						{#if control}<button type="button" class="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:hidden" title="Rename" aria-label="Rename session" onclick={startRename}><Pencil class="size-3.5" /></button>{/if}
+					</h1>
 				{/if}
 			</div>
-		{/if}
-		{#if running && control}
-			<button class="btn btn-ghost btn-icon btn-sm" title="Attach files for {agentName} to read (or paste or drop them on the terminal)" disabled={attaching || conn !== 'open'} onclick={() => picker?.click()}>
-				{#if attaching}<LoaderCircle class="animate-spin" />{:else}<Paperclip />{/if}
+			<StateBadge state={view} />
+			{#if !control}
+				<span class="badge" title="Only {data.ownerName ?? 'the person who started it'}, or an admin, can type in it or change it">Watching</span>
+			{/if}
+			<button type="button" class="btn btn-icon btn-sm {pinnedHere ? 'btn-secondary text-primary' : 'btn-ghost'}" title={pinnedHere ? 'Unpin from the sidebar' : 'Pin to the top of the sidebar'} aria-label={pinnedHere ? 'Unpin' : 'Pin'} aria-pressed={pinnedHere} onclick={() => togglePin(s.id)}>
+				{#if pinnedHere}<PinOff />{:else}<Pin />{/if}
 			</button>
-			<input bind:this={picker} type="file" multiple class="hidden" onchange={(e) => (attach([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ''))} />
-		{/if}
-		{#if isClaude && control}
-			<!-- Quick model switch: a native select, so phones get their own picker. -->
-			<label class="relative flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground max-sm:hidden" title="Model: {modelLabel(s.model)}. Change it here">
-				<Sparkles class="size-3.5" /><span class="max-w-28 truncate">{s.model ? modelLabel(s.model).replace(' (pinned)', '') : 'Default model'}</span><ChevronDown class="size-3" />
-				<select class="absolute inset-0 cursor-pointer opacity-0" aria-label="Model" value={s.model ?? ''} onchange={(e) => changeModel(e.currentTarget.value)}>
-					<option value="">Default model</option>
-					{#each CLAUDE_ALIASES as m (m.value)}<option value={m.value}>{m.label} · {m.hint}</option>{/each}
-					{#if s.model && !CLAUDE_ALIASES.some((m) => m.value === s.model)}<option value={s.model}>{modelLabel(s.model)}</option>{/if}
-				</select>
-			</label>
-		{/if}
-		{#if running}
-			<span class="flex items-center gap-1.5 rounded-full border border-border px-2 py-1 text-xs text-muted-foreground" title="The terminal's connection to the container: {CONN[conn].label}" aria-live="polite">
-				<span class="relative inline-flex size-2 shrink-0">
-					{#if CONN[conn].pulse}<span class="absolute inset-0 animate-ping rounded-full opacity-60 {CONN[conn].dot}"></span>{/if}
-					<span class="relative size-2 rounded-full {CONN[conn].dot}"></span>
-				</span>
-				<span class="max-sm:sr-only">{CONN[conn].label}</span>
-			</span>
-		{/if}
-		{#if live?.stopsAt}
-			<span class="badge" title="It stops at {new Date(live.stopsAt).toLocaleString()} unless something happens first: a new message, or typing in its terminal (Settings → General)">Stops {until(live.stopsAt)} if idle</span>
-		{/if}
-		{#if s.rcUrl && running}
-			<a class="btn btn-secondary btn-sm max-sm:hidden" href={s.rcUrl} target="_blank" rel="noopener" title="Open this session in claude.ai (Remote Control)"><BrandIcon brand="claude" class="size-3.5" />Remote</a>
-		{/if}
-		{#if control}
-			<Menu items={restartItems}>
-				{#snippet trigger({ toggle })}
-					<button class="btn btn-secondary btn-sm" onclick={toggle} disabled={busy}>
-						{#if busy}<LoaderCircle class="animate-spin" />{:else}<MoreHorizontal />{/if}<span class="max-sm:hidden">Session</span><ChevronDown />
-					</button>
-				{/snippet}
-			</Menu>
-		{:else}
-			<span class="badge" title="Only {data.ownerName ?? 'the person who started it'}, or an admin, can type in it or change it">Watching</span>
-		{/if}
-		<button class="btn btn-ghost btn-icon btn-sm" title={panel ? 'Hide details' : 'Show details'} onclick={togglePanel}>
-			{#if panel}<PanelRightClose />{:else}<PanelRightOpen />{/if}
-		</button>
+			{#if s.rcUrl && running}
+				<a class="btn btn-secondary btn-sm max-sm:hidden" href={s.rcUrl} target="_blank" rel="noopener" title="Open this session in claude.ai (Remote Control)"><BrandIcon brand="claude" class="size-3.5" />Remote</a>
+			{/if}
+			{#if control}
+				<Menu items={restartItems}>
+					{#snippet trigger({ toggle })}
+						<button class="btn btn-secondary btn-sm" onclick={toggle} disabled={busy}>
+							{#if busy}<LoaderCircle class="animate-spin" />{:else}<MoreHorizontal />{/if}<span class="max-sm:hidden">Session</span><ChevronDown />
+						</button>
+					{/snippet}
+				</Menu>
+			{/if}
+			<button class="btn btn-ghost btn-icon btn-sm" title={panel ? 'Hide details' : 'Show details'} onclick={togglePanel}>
+				{#if panel}<PanelRightClose />{:else}<PanelRightOpen />{/if}
+			</button>
+		</div>
+
+		<div class="flex flex-wrap items-end gap-x-4 gap-y-1 px-3 sm:px-4">
+			{#if running || isClaude}
+				<div class="flex items-center gap-1 text-[0.8125rem]" role="tablist" aria-label="View">
+					{#if running}
+						<button role="tab" aria-selected={!reading && mode === 'claude'} class="-mb-px flex h-9 items-center gap-1.5 border-b-2 px-2 {!reading && mode === 'claude' ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}" onclick={() => show('claude')}><TerminalSquare class="size-3.5" />{agentName}</button>
+						{#if control}<button role="tab" aria-selected={!reading && mode === 'shell'} class="-mb-px flex h-9 items-center gap-1.5 border-b-2 px-2 {!reading && mode === 'shell' ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}" onclick={() => show('shell')}><SquareTerminal class="size-3.5" />Shell</button>{/if}
+					{/if}
+					{#if isClaude}
+						<button role="tab" aria-selected={reading} class="-mb-px flex h-9 items-center gap-1.5 border-b-2 px-2 {reading ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}" title="The conversation, formatted" onclick={() => show(reading && !running ? 'claude' : 'read')}><BookOpen class="size-3.5" />Read</button>
+					{/if}
+					{#if running && control}
+						<button class="btn btn-ghost btn-icon btn-sm mb-1 ml-1" title="Attach files for {agentName} to read (or paste or drop them on the terminal)" disabled={attaching || conn !== 'open'} onclick={() => picker?.click()}>
+							{#if attaching}<LoaderCircle class="animate-spin" />{:else}<Paperclip />{/if}
+						</button>
+						<input bind:this={picker} type="file" multiple class="hidden" onchange={(e) => (attach([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ''))} />
+					{/if}
+				</div>
+			{/if}
+			<!-- The facts: where it works, its links, its model, its connection and expiry. -->
+			<div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 pb-2 text-xs text-muted-foreground">
+				<span class="max-w-48 truncate" title={repoLabel(s)}>{repoLabel(s)}</span>
+				{#if git?.branch ?? s.newBranch ?? s.baseBranch}
+					<span class="flex min-w-0 items-center gap-1 max-md:hidden"><GitBranch class="size-3 shrink-0" /><span class="max-w-56 truncate font-mono text-[0.6875rem]" title={git?.branch ?? s.newBranch ?? s.baseBranch}>{git?.branch ?? s.newBranch ?? s.baseBranch}</span></span>
+				{/if}
+				<span class="max-md:hidden"><SessionTags session={s} /></span>
+				{#if isClaude && control}
+					<!-- Quick model switch: a native select, so phones get their own picker. -->
+					<label class="relative flex items-center gap-1 hover:text-foreground max-sm:hidden" title="Model: {modelLabel(s.model)}. Change it here">
+						<Sparkles class="size-3" /><span class="max-w-28 truncate">{s.model ? modelLabel(s.model).replace(' (pinned)', '') : 'Default model'}</span><ChevronDown class="size-3" />
+						<select class="absolute inset-0 cursor-pointer opacity-0" aria-label="Model" value={s.model ?? ''} onchange={(e) => changeModel(e.currentTarget.value)}>
+							<option value="">Default model</option>
+							{#each CLAUDE_ALIASES as m (m.value)}<option value={m.value}>{m.label} · {m.hint}</option>{/each}
+							{#if s.model && !CLAUDE_ALIASES.some((m) => m.value === s.model)}<option value={s.model}>{modelLabel(s.model)}</option>{/if}
+						</select>
+					</label>
+				{/if}
+				{#if running}
+					<span class="flex items-center gap-1.5" title="The terminal's connection to the container: {CONN[conn].label}" aria-live="polite">
+						<span class="relative inline-flex size-2 shrink-0">
+							{#if CONN[conn].pulse}<span class="absolute inset-0 animate-ping rounded-full opacity-60 {CONN[conn].dot}"></span>{/if}
+							<span class="relative size-2 rounded-full {CONN[conn].dot}"></span>
+						</span>
+						<span class="max-lg:sr-only">{CONN[conn].label}</span>
+					</span>
+				{/if}
+				{#if live?.stopsAt}
+					<span title="It stops at {new Date(live.stopsAt).toLocaleString()} unless something happens first: a new message, or typing in its terminal (Settings → General)">Stops {until(live.stopsAt)} if idle</span>
+				{/if}
+			</div>
+		</div>
 	</header>
 
 	<!-- What it runs as, and whose: the organization's accounts, or its owner's own. Watching
 	     someone else's session says so first. -->
-	{#if data.runsAs}
+	{#if data.runsAs && runsAsWarns}
 		{@const r = data.runsAs}
 		{@const owned = [r.model?.own && 'Claude account', r.github?.own && 'GitHub sign-in', r.notion && 'Notion'].filter(Boolean)}
 		<div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs sm:px-4 {!mine && !s.shared && owned.length ? 'bg-warning/10' : 'bg-background'}">
@@ -558,6 +593,13 @@
 		<!-- Details -->
 		{#if panel}
 			<aside class="w-80 shrink-0 overflow-y-auto border-l border-border bg-surface max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:shadow-surface-lg">
+				<!-- One subject at a time: what's going on, its conversations, its settings. -->
+				<div class="sticky top-0 z-10 flex gap-1 border-b border-border bg-surface px-3 text-[0.8125rem]" role="tablist" aria-label="About this session">
+					{#each panelTabs as t (t.id)}
+						<button role="tab" aria-selected={tab === t.id} class="-mb-px h-10 border-b-2 px-2 {tab === t.id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}" onclick={() => setPanelTab(t.id)}>{t.label}</button>
+					{/each}
+				</div>
+				{#if tab === 'overview'}
 				{#if isClaude}
 				<PanelSection id="summary" title="Summary">
 					{#snippet action()}
@@ -626,12 +668,27 @@
 					</PanelSection>
 				{/if}
 
+				{#if data.runsAs}
+					{@const r = data.runsAs}
+					<!-- What it runs as, and whose: the organization's, or its owner's own. -->
+					<section class="space-y-2 border-b border-border p-4 text-xs">
+						<h2 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase">Runs as</h2>
+						<dl class="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1.5">
+							{#if r.model}<dt class="text-muted-foreground">Model</dt><dd class="min-w-0 truncate">{r.model.name} <span class="text-muted-foreground">· {r.model.own ? (mine ? 'yours' : 'their own') : 'organization'}</span></dd>{/if}
+							<dt class="text-muted-foreground">GitHub</dt><dd class="min-w-0 truncate">{#if r.github}{r.github.name} <span class="text-muted-foreground">· {r.github.own ? (mine ? 'yours' : 'their own') : 'organization'}</span>{:else}<span class="text-muted-foreground">none</span>{/if}</dd>
+							{#if r.notion}<dt class="text-muted-foreground">Notion</dt><dd>{mine ? 'yours' : whose}</dd>{/if}
+							{#if r.aws.length}<dt class="text-muted-foreground">AWS</dt><dd class="min-w-0 truncate font-mono text-[0.6875rem]">{r.aws.join(', ')}</dd>{/if}
+							{#if live?.stopsAt}<dt class="text-muted-foreground">Expiry</dt><dd>Stops {until(live.stopsAt)} if idle</dd>{:else if live?.deletesAt}<dt class="text-muted-foreground">Expiry</dt><dd>Deleted {until(live.deletesAt)}</dd>{/if}
+						</dl>
+					</section>
+				{/if}
+				{:else if tab === 'history'}
 				{#if isClaude}
 					<PanelSection id="conversations" title="Conversations" icon={History}>
 						<Conversations sessionId={s.id} sessionName={s.name} initial={data.conversations} current={sum?.conversationId} updated={sum?.updatedAt} onresume={resume} />
 					</PanelSection>
 				{/if}
-
+				{:else}
 				{#if control}
 				<PanelSection id="settings" title="Session">
 					<div class="space-y-3 text-[0.8125rem]">
@@ -715,6 +772,8 @@
 					</div>
 					</div>
 				</PanelSection>
+				{/if}
+				{#if !control}<p class="p-4 text-xs text-muted-foreground">Only {data.ownerName ?? 'the person who started it'}, or an admin, changes this session's settings.</p>{/if}
 				{/if}
 			</aside>
 		{/if}

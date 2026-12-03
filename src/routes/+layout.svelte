@@ -5,7 +5,6 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import {
-		LayoutDashboard,
 		ListChecks,
 		Plus,
 		Moon,
@@ -15,10 +14,6 @@
 		PanelLeftClose,
 		PanelLeftOpen,
 		Menu,
-		Pin,
-		PinOff,
-		Trash2,
-		Users,
 		X
 	} from '@lucide/svelte';
 	import type { Session } from '#lib/types.ts';
@@ -28,13 +23,12 @@
 	import Toaster from '#lib/components/Toaster.svelte';
 	import ConfirmHost from '#lib/components/ConfirmHost.svelte';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
-	import StateDot from '#lib/components/StateDot.svelte';
+	import NeedsYou from '#lib/components/NeedsYou.svelte';
+	import SessionRow from '#lib/components/SessionRow.svelte';
 	import { api } from '#lib/client/api.ts';
-	import { deleteSession } from '#lib/client/sessions.ts';
-	import { connectLive, provideSessions, session, sessions, setTheme, theme } from '#lib/client/state.svelte.ts';
-	import { displayState, glowClass, sortByRecency, STATE_META, type DisplayState } from '#lib/session-state.ts';
-	import { canChangeSetup, canStartSessions } from '#lib/access.ts';
-	import { ago } from '#lib/client/format.ts';
+	import { connectLive, loadPins, pins, provideSessions, session, sessions, setTheme, theme, togglePin } from '#lib/client/state.svelte.ts';
+	import { displayState, sortByRecency } from '#lib/session-state.ts';
+	import { canStartSessions } from '#lib/access.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children, data }: LayoutProps = $props();
@@ -71,24 +65,17 @@
 		drawer = false;
 	});
 
-	const nav = [
-		{ href: '/', label: 'Sessions', icon: LayoutDashboard },
-		{ href: '/todo', label: 'To do', icon: ListChecks },
-		// Accounts, the Library, automations and the rest are tabs in here.
-		{ href: '/settings', label: 'Settings', icon: Settings }
-	];
-
 	// What sessions are waiting on a person for, across all of them.
 	const openTodos = $derived(Object.values(shown.live).reduce((n, l) => n + (l.todos?.length ?? 0), 0));
 
-	// Pinned sessions stay on top of the sidebar, in this browser.
-	let pinned = $state<string[]>([]);
+	// Pinned sessions stay on top of the sidebar, in this browser (shared with the session page).
+	const pinned = $derived(pins.ids);
 	// What the list shows and in which order (SidebarOptions), in this browser too.
 	let view = $state<SidebarView>({ ...DEFAULT_VIEW });
 	let viewLoaded = false;
 	$effect(() => {
 		try {
-			pinned = JSON.parse(localStorage.getItem('orb.pinned') ?? '[]');
+			loadPins();
 			view = { ...DEFAULT_VIEW, ...JSON.parse(localStorage.getItem('orb.sidebar') ?? '{}') };
 		} catch {}
 		viewLoaded = true;
@@ -100,12 +87,6 @@
 			localStorage.setItem('orb.sidebar', JSON.stringify(v));
 		} catch {}
 	});
-	function togglePin(id: string) {
-		pinned = pinned.includes(id) ? pinned.filter((p) => p !== id) : [...pinned, id];
-		try {
-			localStorage.setItem('orb.pinned', JSON.stringify(pinned));
-		} catch {}
-	}
 	const byName = (a: Session, b: Session) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
 	const ordered = $derived.by(() => {
 		const all = view.sort === 'name' ? [...shown.list].sort(byName) : sortByRecency(shown.list, shown.live);
@@ -120,26 +101,17 @@
 		return true;
 	}
 	const visible = $derived(ordered.filter(listed));
+	// Find a session: by name or repo, among all of them (view options aside).
+	let query = $state('');
+	const found = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		return q ? ordered.filter((s) => s.name.toLowerCase().includes(q) || repoLabel(s).toLowerCase().includes(q)) : visible;
+	});
+	// Pinned on top, in their own group; then the rest. Sessions that need someone also get a card.
+	const pinnedRows = $derived(found.filter((s) => pinned.includes(s.id)));
+	const recentRows = $derived(found.filter((s) => !pinned.includes(s.id)));
+	const needsYou = $derived(shown.list.filter((s) => displayState(s, shown.live[s.id]) === 'waiting'));
 	const hidden = $derived(ordered.length - visible.length);
-
-	/** The sidebar's second line: what the session is doing. */
-	function doing(s: Session, view: DisplayState): { text: string; tone: string } {
-		const sum = shown.live[s.id]?.summary;
-		switch (view) {
-			case 'waiting':
-				return { text: 'Needs you', tone: 'text-warning' };
-			case 'working':
-				return { text: sum?.todos.find((t) => t.status === 'in_progress')?.content ?? sum?.lastTool ?? 'Working', tone: 'text-primary/90' };
-			case 'error':
-				return { text: 'Failed to start', tone: 'text-danger' };
-			case 'starting':
-				return { text: 'Starting…', tone: '' };
-			case 'stopped':
-				return { text: `Stopped${s.stoppedAt ? ` · ${ago(s.stoppedAt)}` : ''}`, tone: '' };
-			default:
-				return { text: sum?.title && sum.title !== s.name ? sum.title : STATE_META[view].label, tone: '' };
-		}
-	}
 
 	async function logout() {
 		const r = await api.post<{ redirect: string | null }>('/api/auth/logout');
@@ -162,120 +134,70 @@
 <svelte:window {onkeydown} />
 
 {#snippet sidebar(compact: boolean)}
-	<div class="flex h-14 items-center gap-2.5 px-3.5">
-		<a href="/" class="flex items-center gap-2.5">
+	<!-- Top: Orbital (the overview), To do and Settings as icons; then find and New. -->
+	<div class="flex items-center gap-2 px-3.5 pt-3.5 pb-3 {compact ? 'flex-col' : ''}">
+		<a href="/" class="flex items-center gap-2.5" title="All sessions">
 			<Logo size={26} />
-			{#if !compact}
-				<span class="text-[0.9375rem] font-semibold tracking-tight">Orbital</span>
-			{/if}
+			{#if !compact}<span class="text-[0.9375rem] font-semibold tracking-tight">Orbital</span>{/if}
 		</a>
-		{#if drawer}
-			<button class="btn btn-ghost btn-icon btn-sm ml-auto" aria-label="Close menu" onclick={() => (drawer = false)}><X /></button>
-		{/if}
-	</div>
-
-	<div class="px-2 pb-2">
-		{#if canStartSessions(data.viewer)}<a href="/new" class="btn btn-primary w-full {compact ? 'btn-icon btn-sm' : 'h-8'}" title="New session"><Plus />{#if !compact}New session{/if}</a>{/if}
-	</div>
-
-	<nav class="space-y-0.5 px-2">
-		{#each nav as item (item.href)}
-			{@const active = item.href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(item.href)}
-			<a
-				href={item.href}
-				title={item.label}
-				class="relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-medium transition-colors {active
-					? 'bg-accent text-foreground shadow-surface'
-					: 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'}"
-			>
-				{#if active}<span class="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-primary"></span>{/if}
-				<item.icon class="size-4 shrink-0" />
-				{#if !compact}{item.label}{/if}
-				{#if item.href === '/todo' && openTodos}
-					<span class="{compact ? 'absolute top-0.5 right-0.5 size-4 text-[0.5625rem]' : 'ml-auto h-4.5 min-w-4.5 px-1 text-[0.625rem]'} grid place-items-center rounded-full bg-warning font-semibold text-black tabular-nums" title="{openTodos} for you to do">{openTodos}</span>
-				{/if}
+		<span class="flex items-center gap-0.5 {compact ? 'flex-col' : 'ml-auto'}">
+			<a href="/todo" class="relative grid size-8 place-items-center rounded-lg transition-colors {page.url.pathname.startsWith('/todo') ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'}" title={openTodos ? `To do: ${openTodos} for you` : 'To do'} aria-label={openTodos ? `To do, ${openTodos} for you` : 'To do'}>
+				<ListChecks class="size-4" />
+				{#if openTodos}<span class="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-warning px-1 text-[0.5625rem] font-semibold text-black tabular-nums">{openTodos}</span>{/if}
 			</a>
-		{/each}
-	</nav>
+			<a href="/settings" class="grid size-8 place-items-center rounded-lg transition-colors {page.url.pathname.startsWith('/settings') ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'}" title="Settings" aria-label="Settings"><Settings class="size-4" /></a>
+			{#if drawer}<button class="btn btn-ghost btn-icon btn-sm" aria-label="Close menu" onclick={() => (drawer = false)}><X /></button>{/if}
+		</span>
+	</div>
 
-	{#if !compact}
-		<div class="mt-5 flex items-center justify-between px-4 pb-1.5">
-			<span class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase">Sessions</span>
-			<span class="flex items-center gap-1.5">
-				{#if !sessions.connected && signedIn}<span class="text-[0.625rem] text-muted-foreground/70" title="Live updates reconnecting">offline</span>{/if}
-				{#if shown.list.length}<SidebarOptions bind:view />{/if}
-			</span>
-		</div>
-	{:else}
-		<div class="mt-4"></div>
-	{/if}
+	<div class="flex gap-2 px-3 pb-3 {compact ? 'justify-center' : ''}">
+		{#if !compact}
+			<label for="find-session" class="sr-only">Find a session</label>
+			<input id="find-session" class="input h-8 min-w-0 flex-1 text-[0.8125rem]" placeholder="Find a session…" autocomplete="off" bind:value={query} onkeydown={(e) => e.key === 'Escape' && (query = '')} />
+		{/if}
+		{#if canStartSessions(data.viewer)}<a href="/new" class="btn btn-primary btn-icon size-8 shrink-0" title="New session" aria-label="New session"><Plus /></a>{/if}
+	</div>
 
-	<div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2 pt-0.5 pb-2">
-		{#each visible as s (s.id)}
-			{@const active = page.url.pathname === `/s/${s.id}`}
-			{@const view = displayState(s, shown.live[s.id])}
-			{@const now = doing(s, view)}
-			{@const isPinned = pinned.includes(s.id)}
-			<div class="group relative">
-				<a
-					href="/s/{s.id}"
-					title="{s.name} — {repoLabel(s)}"
-					class="flex items-center gap-2.5 rounded-lg px-2.5 transition-colors {glowClass(view, { small: true })} {compact ? 'h-8 justify-center' : 'py-1.5 pr-8 group-hover:pr-14 group-focus-within:pr-14'} {active
-						? 'bg-accent text-foreground'
-						: 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'}"
-				>
-					<StateDot state={view} class={compact ? '' : 'mt-0.5 self-start'} />
-					{#if !compact}
-						<span class="min-w-0 flex-1">
-							<span class="flex items-center gap-1.5 text-[0.8125rem] {active ? 'font-medium' : ''} {s.status === 'stopped' ? 'opacity-70' : ''}">
-								<span class="truncate">{s.name}</span>
-								<!-- Whose: shared (everyone's), or someone else's initials. -->
-								{#if s.shared}<span class="shrink-0 text-muted-foreground" title="Shared with everyone"><Users class="size-3" /></span>
-								{:else if s.ownerId && s.ownerId !== data.viewer?.id && shown.owners[s.ownerId]}<span class="grid size-4 shrink-0 place-items-center rounded-full bg-surface text-[0.5625rem] font-semibold text-muted-foreground uppercase ring-1 ring-border" title="{shown.owners[s.ownerId]}'s session">{shown.owners[s.ownerId].slice(0, 1)}</span>{/if}
-							</span>
-							<span class="block truncate text-[0.6875rem] {now.tone || 'text-muted-foreground/80'}">{now.text}</span>
-						</span>
-					{/if}
-				</a>
-				{#if !compact}
-					<button
-						type="button"
-						class="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground {isPinned ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}"
-						title={isPinned ? 'Unpin' : 'Pin to the top'}
-						aria-label={isPinned ? `Unpin ${s.name}` : `Pin ${s.name}`}
-						aria-pressed={isPinned}
-						onclick={() => togglePin(s.id)}
-					>
-						{#if isPinned}<PinOff class="size-3.5" />{:else}<Pin class="size-3.5" />{/if}
-					</button>
-					<!-- Deleting asks first; from the session's own page, it goes back to the overview. -->
-					{#if canChangeSetup(data.viewer, s)}
-					<button
-						type="button"
-						class="absolute top-1.5 right-8 grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-danger/10 hover:text-danger focus-visible:opacity-100"
-						title="Delete"
-						aria-label="Delete {s.name}"
-						onclick={() => deleteSession(s, active ? '/' : '')}
-					>
-						<Trash2 class="size-3.5" />
-					</button>
-					{/if}
-				{/if}
+	<div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pt-1 pb-2" role="list" aria-label="Sessions">
+		{#if !compact && !query}
+			{#each needsYou.slice(0, 3) as s (s.id)}<NeedsYou {s} />{/each}
+			{#if needsYou.length > 3}<a href="/" class="block px-2.5 text-xs text-warning hover:underline">{needsYou.length - 3} more need you</a>{/if}
+		{/if}
+
+		{#if pinnedRows.length}
+			<div class="space-y-px">
+				{#if !compact}<p class="px-2.5 pb-1 text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase">Pinned</p>{/if}
+				{#each pinnedRows as s (s.id)}<SessionRow {s} pinned onpin={() => togglePin(s.id)} {compact} />{/each}
 			</div>
-		{:else}
+		{/if}
+
+		<div class="space-y-px">
 			{#if !compact}
-				{#if hidden}
-					<p class="px-2.5 py-3 text-center text-xs text-muted-foreground">None match the view options.</p>
-				{:else}
-				<a href="/new" class="block w-full rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground">
-					No sessions yet.<br /><span class="text-primary">Start one →</span>
-				</a>
-				{/if}
+				<div class="flex items-center gap-1.5 px-2.5 pb-1">
+					<a href="/" class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase hover:text-foreground" title="All sessions">{pinnedRows.length ? 'Recent' : 'Sessions'}</a>
+					{#if !sessions.connected && signedIn}<span class="text-[0.625rem] text-muted-foreground/70" title="Live updates reconnecting">· offline</span>{/if}
+					{#if shown.list.length}<span class="ml-auto"><SidebarOptions bind:view /></span>{/if}
+				</div>
 			{/if}
-		{/each}
-		{#if hidden && !compact}
+			{#each recentRows as s (s.id)}
+				<SessionRow {s} pinned={false} onpin={() => togglePin(s.id)} {compact} />
+			{:else}
+				{#if !compact && !pinnedRows.length}
+					{#if query}
+						<p class="px-2.5 py-3 text-xs text-muted-foreground">No session matches “{query}”.</p>
+					{:else if hidden}
+						<p class="px-2.5 py-3 text-xs text-muted-foreground">None match the view options.</p>
+					{:else}
+					<a href="/new" class="block w-full rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground">
+						No sessions yet.<br /><span class="text-primary">Start one →</span>
+					</a>
+					{/if}
+				{/if}
+			{/each}
+		</div>
+		{#if hidden && !compact && !query}
 			<!-- What the view options leave out: say so, so nothing seems lost. -->
-			<p class="flex items-center justify-between gap-2 px-2.5 pt-1 text-[0.6875rem] text-muted-foreground">
+			<p class="flex items-center justify-between gap-2 px-2.5 text-[0.6875rem] text-muted-foreground">
 				<span>{hidden} more hidden</span>
 				<button type="button" class="font-medium text-primary hover:underline" onclick={() => (view = { ...view, show: 'all', who: 'everyone' })}>Show all</button>
 			</p>

@@ -4,14 +4,14 @@ export type DisplayState = 'working' | 'waiting' | 'idle' | 'shell' | 'starting'
 
 /**
  * Each state's look, used everywhere a session shows: its dot, badge, and the glow around its
- * card, terminal and sidebar row. Blue while the agent works, green when it's idle, yellow
+ * card, terminal and sidebar row. Blue while the agent works, gray when it's idle, yellow
  * when it needs you, red on an error, gray when it's stopped. Keep them in one place so a
  * session never shows two colours at once.
  */
 export const STATE_META: Record<DisplayState, { label: string; dot: string; badge: string; glow: string; pulse?: boolean }> = {
 	working: { label: 'Working', dot: 'bg-primary', badge: 'badge-primary', glow: 'glow-blue glow-breathe', pulse: true },
 	waiting: { label: 'Needs you', dot: 'bg-warning', badge: 'badge-warning', glow: 'glow-yellow glow-pulse', pulse: true },
-	idle: { label: 'Idle', dot: 'bg-success', badge: 'badge-success', glow: 'glow-green' },
+	idle: { label: 'Idle', dot: 'bg-muted-foreground', badge: '', glow: 'glow-gray' },
 	shell: { label: 'Shell', dot: 'bg-muted-foreground', badge: '', glow: 'glow-gray' },
 	starting: { label: 'Starting', dot: 'bg-primary/60', badge: 'badge-primary', glow: 'glow-blue glow-breathe', pulse: true },
 	stopped: { label: 'Stopped', dot: 'bg-muted-foreground/40', badge: '', glow: 'glow-gray' },

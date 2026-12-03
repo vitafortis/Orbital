@@ -30,6 +30,22 @@ export function setTheme(value: 'dark' | 'light') {
 /** The signed-in user; set by the root layout. */
 export const session = $state<{ viewer: Viewer | null }>({ viewer: null });
 
+/** Sessions pinned to the top of the sidebar, in this browser: the sidebar and a session's own page share them. */
+export const pins = $state<{ ids: string[] }>({ ids: [] });
+
+export function loadPins() {
+	try {
+		pins.ids = JSON.parse(localStorage.getItem('orb.pinned') ?? '[]');
+	} catch {}
+}
+
+export function togglePin(id: string) {
+	pins.ids = pins.ids.includes(id) ? pins.ids.filter((p) => p !== id) : [...pins.ids, id];
+	try {
+		localStorage.setItem('orb.pinned', JSON.stringify(pins.ids));
+	} catch {}
+}
+
 type ConfirmRequest = {
 	title: string;
 	body?: string;

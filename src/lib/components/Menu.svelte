@@ -11,16 +11,18 @@
 		items,
 		trigger,
 		align = 'right',
-		side = 'bottom'
+		side = 'bottom',
+		open = $bindable(false)
 	}: {
 		items: MenuItem[];
 		trigger: Snippet<[{ toggle: () => void; open: boolean }]>;
 		align?: 'left' | 'right';
 		/** "top" opens upward, for triggers at the bottom of a box that clips (a card's footer). */
 		side?: 'top' | 'bottom';
+		/** Open from outside too (a right-click on the row the menu belongs to). */
+		open?: boolean;
 	} = $props();
 
-	let open = $state(false);
 	let root: HTMLDivElement;
 
 	function onwindowclick(e: MouseEvent) {
