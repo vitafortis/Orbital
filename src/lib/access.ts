@@ -87,9 +87,11 @@ export function apiDenied(who: Who, method: string, path: string, ownerOf: (what
 	const session = what === 'session' && info ? { ownerId: info.ownerId, shared: !!info.shared, watchable: !!info.watchable } : null;
 	if (session && !canWatch(who, session, others)) return "That's someone else's session: they haven't shared it with you.";
 	// Someone's own account or GitHub connection: theirs to use and change. Admins can see it's
-	// there and remove it, but not use it (or read what it reaches).
+	// there and remove it or hand it to the organization, but not use it (or read what it reaches).
 	if (what && what !== 'session' && owner && owner !== who?.id) {
-		return who?.role === 'admin' && method === 'DELETE' ? null : "That's someone else's own account: only they can use or change it.";
+		// …or hand it to the organization (POST …/organization).
+		const handOver = method === 'POST' && /\/organization$/.test(path);
+		return who?.role === 'admin' && (method === 'DELETE' || handOver) ? null : "That's someone else's own account: only they can use or change it.";
 	}
 	if (read) return null;
 	if (!who) return 'Not signed in';

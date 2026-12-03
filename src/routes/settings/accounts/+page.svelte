@@ -521,6 +521,23 @@
 		}
 	}
 
+	/** Hands someone's own account (yours, or another person's) to the organization. */
+	async function toOrganization(what: 'model' | 'github', id: string, name: string) {
+		const ok = await confirmAction({
+			title: `Make ${name} the organization's?`,
+			body: 'Every member can then pick it for their sessions, and only admins change it. Sessions already using it keep it.',
+			confirmLabel: "Make it the organization's"
+		});
+		if (!ok) return;
+		try {
+			await api.post(`/api/${what === 'model' ? 'model-accounts' : 'github-accounts'}/${id}/organization`);
+			toast('success', `${name} is the organization's now`);
+			await invalidateAll();
+		} catch (err) {
+			toast('error', "Couldn't hand it over", errorMessage(err));
+		}
+	}
+
 	async function removeOthers(o: (typeof data.othersOwn)[number]) {
 		const ok = await confirmAction({
 			title: `Remove ${o.owner}'s ${o.name}?`,
@@ -570,6 +587,7 @@
 			<button class="btn btn-ghost btn-sm" disabled={checking === a.id} onclick={() => check(a)}>
 				{#if checking === a.id}<LoaderCircle class="animate-spin" />{:else}<RefreshCw />{/if}Check
 			</button>
+			{#if admin && a.ownerId}<button class="btn btn-ghost btn-icon btn-sm" title="Make it the organization's: every member can pick it" onclick={() => toOrganization('model', a.id, a.name)}><Building2 /></button>{/if}
 			<button class="btn btn-ghost btn-icon btn-sm" title="Edit" onclick={() => openEdit(a)}><Pencil /></button>
 			<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Remove" onclick={() => removeAccount(a)}><Trash2 /></button>
 		</div>
@@ -605,6 +623,7 @@
 		<div class="ml-auto flex items-center gap-1">
 			<button class="btn btn-ghost btn-icon btn-sm" title="Refresh organizations" onclick={() => refreshGithub(a)}><RefreshCw /></button>
 			<button class="btn btn-ghost btn-sm" title="Ask GitHub what this token can see" onclick={() => openCheck(a)}>Check access</button>
+			{#if admin && a.ownerId}<button class="btn btn-ghost btn-icon btn-sm" title="Make it the organization's: every member can pick it" onclick={() => toOrganization('github', a.id, githubLabel(a))}><Building2 /></button>{/if}
 			<button class="btn btn-ghost btn-icon btn-sm" title="Rename or replace the token" onclick={() => openToken(a)}><Pencil /></button>
 			<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Disconnect" onclick={() => removeGithub(a)}><Trash2 /></button>
 		</div>
@@ -792,7 +811,8 @@
 							{#if o.what === 'github'}<BrandIcon brand="github" class="size-4" />{:else if KIND_BRAND[o.kind as AccountKind]}<BrandIcon brand={KIND_BRAND[o.kind as AccountKind]!} class="size-4" />{/if}
 							<span class="font-medium">{o.name}</span>
 							<span class="text-xs text-muted-foreground">{o.what === 'model' ? ACCOUNT_KINDS[o.kind as AccountKind]?.label : 'GitHub'} · {o.owner}'s · added {ago(o.createdAt)}</span>
-							<button class="btn btn-ghost btn-icon btn-sm ml-auto hover:text-danger" title="Remove" onclick={() => removeOthers(o)}><Trash2 /></button>
+							<button class="btn btn-ghost btn-sm ml-auto" title="Every member can pick it for their sessions; {o.owner} keeps using it" onclick={() => toOrganization(o.what, o.id, `${o.owner}'s ${o.name}`)}><Building2 />Make the organization's</button>
+							<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Remove" onclick={() => removeOthers(o)}><Trash2 /></button>
 						</div>
 					{/each}
 				</div>

@@ -145,6 +145,30 @@
 		mError = '';
 		methodsOpen = true;
 	}
+	let mergeInto = $state('');
+	async function merge(from: User) {
+		const into = data.users.find((u) => u.id === mergeInto);
+		if (!into) return;
+		const ok = await confirmAction({
+			title: `Merge ${from.email} into ${into.email}?`,
+			body: `${into.email} gets their sessions, own accounts and GitHub connections, and ${from.email} is removed. This can't be undone.${from.id === data.me ? ' That is you: you are signed out, and sign in again as the other user.' : ''}`,
+			confirmLabel: 'Merge',
+			danger: true
+		});
+		if (!ok) return;
+		mError = '';
+		try {
+			const r = await api.post<{ sessions: number; accounts: number; github: number; signedOut: boolean }>(`/api/users/${from.id}/merge`, { into: into.id });
+			methodsOpen = false;
+			mergeInto = '';
+			toast('success', `Merged into ${into.email}`, `${r.sessions} sessions, ${r.accounts} model accounts and ${r.github} GitHub connections moved.`);
+			if (r.signedOut) location.href = '/login';
+			else await invalidateAll();
+		} catch (err) {
+			mError = errorMessage(err);
+		}
+	}
+
 	async function methods(change: Record<string, unknown>, done: string) {
 		if (!methodsOf) return;
 		mError = '';
@@ -497,6 +521,23 @@
 				</p>
 				{#if m.ssoLinked}<button type="button" class="text-xs font-medium text-danger hover:underline" onclick={() => methods({ unlinkSso: true }, 'Unlinked single sign-on')}>Unlink single sign-on</button>{/if}
 			</div>
+
+			<!-- One person who ended up as two (a password account and an SSO one with another email). -->
+			{#if data.users.length > 1}
+				<div class="space-y-1.5 border-t border-border pt-4">
+					<p class="font-medium">Merge into another user</p>
+					<p class="text-xs text-muted-foreground">
+						For one person who ended up as two. The other user gets {m.name ?? m.email}'s sessions, own model accounts and GitHub connections, and their Notion, single sign-on and password where they have none; the higher role of the two. Then {m.name ?? m.email} is removed.
+					</p>
+					<div class="flex gap-2">
+						<select class="input" bind:value={mergeInto} aria-label="Merge into">
+							<option value="">Pick the user to keep…</option>
+							{#each data.users.filter((u) => u.id !== m.id) as u (u.id)}<option value={u.id}>{u.name && u.name !== u.email ? `${u.name} · ${u.email}` : u.email}</option>{/each}
+						</select>
+						<button type="button" class="btn btn-secondary shrink-0" disabled={!mergeInto} onclick={() => merge(m)}>Merge</button>
+					</div>
+				</div>
+			{/if}
 
 			{#if mError}<p class="rounded-lg bg-danger/10 px-3 py-2 text-danger">{mError}</p>{/if}
 		</div>
