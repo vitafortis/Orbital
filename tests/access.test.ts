@@ -187,3 +187,16 @@ test('merging one person who ended up as two: the kept user gets everything, the
 	assert.equal(deny(admin, 'POST', '/api/model-accounts/their-claude/organization'), null, 'admins hand people’s own to the organization');
 	assert.match(deny(member, 'POST', '/api/model-accounts/their-claude/organization')!, /someone else's/);
 });
+
+test("a shared session never acts as someone's own GitHub sign-in", async () => {
+	const { sessionGithub } = await import('#lib/server/sessions/github.ts');
+	const { systemPromptFor, SHARED_NO_GITHUB } = await import('#lib/server/sessions/runtime.ts');
+	const input = { login: 'sam', name: 'Sam', avatarUrl: null, kind: 'pat' as const, token: 'ghp_x', scopes: 'repo', orgs: [], gitName: 'Sam', gitEmail: 'sam@users.noreply.github.com' };
+	const own = store.upsertGithubAccount(input, { ownerId: 'm' });
+	const org = store.upsertGithubAccount({ ...input, login: 'orbital-bot', token: 'ghs_y' });
+	assert.equal(sessionGithub({ githubAccountId: own.id, shared: false })?.id, own.id, 'its owner’s session: theirs');
+	assert.equal(sessionGithub({ githubAccountId: own.id, shared: true }), undefined, 'shared: not used');
+	assert.equal(sessionGithub({ githubAccountId: org.id, shared: true })?.id, org.id);
+	assert.ok(systemPromptFor({ githubAccountId: own.id, shared: true })?.includes(SHARED_NO_GITHUB), 'the agent is told not to ask for anyone’s own');
+	assert.ok(!systemPromptFor({ githubAccountId: org.id, shared: true })?.includes(SHARED_NO_GITHUB));
+});

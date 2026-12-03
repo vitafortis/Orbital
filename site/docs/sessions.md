@@ -64,19 +64,29 @@ Changes to a session's account, GitHub connection, model, permissions or Remote 
 
 ### Expiry
 
-Under **Settings → General**, admins can keep sessions short-lived:
+Expiry keeps sessions short-lived. A running session that's idle for a set time stops, and a stopped session is deleted a set time later, with its clone and conversations. Idle means no new conversation and nothing typed in its terminals; a session whose agent is working is never idle. Pushed commits stay on GitHub.
 
-- **Stop idle sessions after (hours)**: a running session with no new conversation and nothing typed in its terminals for this long stops. A session whose agent is working is never idle.
-- **Delete stopped sessions after (days)**: a stopped session is deleted this long after it stopped, with its clone and conversations.
+It's set at three levels, and the most specific one wins:
 
-`0` means never. Sessions show when they'll stop or be deleted.
+1. **Defaults**, under **Settings → General → Expiry** (admins): one pair for **sessions people start**, and one for **sessions automations start**, so triggered sessions can come and go quickly while people's stay around.
+2. **A Linear rule** can set its own, for the sessions it starts (see [Automations](automations.html)).
+3. **A session** can set its own: under **Expiry** on New session, or in the session's panel, by whoever can change what it runs as. Empty follows the defaults; `0` means never.
+
+Hours and days take fractions: `0.25` hours is 15 minutes. Sessions show when they'll stop or be deleted.
 
 ## Shared sessions
 
 A session is either personal or shared.
 
 - **Personal**: the person who started it, and admins, control it.
-- **Shared**: the organization's. Every member can start, stop, rename and type into it. Only admins change what it runs as (account, GitHub connection, AWS, model, permissions), share or unshare it, or delete it. A shared session uses only the organization's accounts, and nobody's own Notion goes with it.
+- **Shared**: the organization's. Every member can start, stop, rename and type into it, and pick its model account and GitHub connection from the organization's. Only admins change the rest of what it runs as (AWS, model, permissions, expiry), share or unshare it, or delete it.
+
+A shared session never uses anyone's own credentials, and nobody's own Notion goes with it:
+
+- If it has no organization GitHub connection when it starts, Orbital picks the one that can reach its repo, as New session would.
+- If it still names someone's own GitHub sign-in (an older session that became shared), that sign-in isn't used, and the session's header says so.
+- If it runs on someone's own model account, it doesn't start until someone picks one of the organization's.
+- Its agent is told not to ask anyone to sign in to GitHub with their own account, since everyone using the session would then act as them.
 
 Sessions from before sign-in was turned on, and sessions started by [automations](automations.html), are shared. Admins can share a session from its panel (**Shared with everyone**). If it runs on someone's own account or GitHub sign-in, switch it to one of the organization's first.
 

@@ -40,6 +40,7 @@
 	import StateDot from '#lib/components/StateDot.svelte';
 	import Switch from '#lib/components/Switch.svelte';
 	import NamesOnly from '#lib/components/NamesOnly.svelte';
+	import ExpiryFields from '#lib/components/ExpiryFields.svelte';
 	import LinkBar from '#lib/components/LinkBar.svelte';
 	import AwsProfilePicker from '#lib/components/AwsProfilePicker.svelte';
 	import BrandIcon from '#lib/components/BrandIcon.svelte';
@@ -269,6 +270,15 @@
 		summarizing = false;
 	}
 
+	async function patchExpiry(body: Pick<Session, 'idleStopHours' | 'deleteStoppedDays'>) {
+		try {
+			upsertSession(await api.patch<Session>(`/api/sessions/${s.id}`, body));
+			toast('success', 'Saved', 'Expiry applies from now.');
+		} catch (err) {
+			toast('error', "Couldn't save", errorMessage(err));
+		}
+	}
+
 	async function patch(body: Partial<Session>) {
 		try {
 			upsertSession(await api.patch<Session>(`/api/sessions/${s.id}`, body));
@@ -469,7 +479,13 @@
 		{@const owned = [r.model?.own && 'Claude account', r.github?.own && 'GitHub sign-in', r.notion && 'Notion'].filter(Boolean)}
 		<div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs sm:px-4 {!mine && !s.shared && owned.length ? 'bg-warning/10' : 'bg-background'}">
 			{#if s.shared}
-				<span class="badge badge-primary" title="The organization's: every member can start, stop and type into it; admins change what it runs as"><Users />Shared</span>
+				<span class="badge badge-primary" title="The organization's: every member can run it and pick its account and GitHub connection from the organization's"><Users />Shared</span>
+				{#if r.model?.own || r.github?.own || !r.github}
+					<!-- A shared session uses nobody's own credentials: say what's missing, and where to fix it. -->
+					<span class="font-medium text-warning">
+						{r.model?.own ? "Its model account is someone's own, so it can't start: pick the organization's in its panel." : r.github?.own ? "Its GitHub connection is someone's own, so it isn't used here: pick the organization's in its panel." : "No GitHub: pick one of the organization's in its panel. Nobody should sign in with their own."}
+					</span>
+				{/if}
 			{:else if !mine}
 				<span class={owned.length ? 'font-medium text-warning' : 'text-muted-foreground'}>
 					{control ? `${whose} session` : `You're watching ${whose} session`}{owned.length ? `: it uses their ${owned.join(', ').replace(/, ([^,]*)$/, ' and $1')}` : ''}{control ? '' : '. View only.'}
@@ -647,22 +663,26 @@
 							<Switch checked={s.watchable} label="Everyone can watch" onchange={(v) => patch({ watchable: v })} />
 						</div>
 					{/if}
-					{#if !setup}
-						<p class="text-xs text-muted-foreground">A shared session: you can run it, and an admin changes what it runs as.</p>
-					{:else}
+					<!-- On a shared session, whoever runs it picks these, from the organization's only. -->
 					<div>
 						<label class="label" for="acct">{AGENT_LABEL[s.agent]} account</label>
 						<select id="acct" class="input h-8 text-xs" value={s.accountId} onchange={(e) => patch({ accountId: e.currentTarget.value })}>
+							{#if !sameAgentAccounts.some((a) => a.id === s.accountId)}<option value={s.accountId} disabled>{data.runsAs?.model?.name ?? 'Its account'} · someone's own: pick another</option>{/if}
 							{#each sameAgentAccounts as a (a.id)}<option value={a.id}>{a.name} · {ACCOUNT_KINDS[a.kind].label}</option>{/each}
 						</select>
 					</div>
 					<div>
 						<label class="label flex items-center gap-1.5" for="gh"><BrandIcon brand="github" class="size-3.5" />GitHub account</label>
 						<select id="gh" class="input h-8 text-xs" value={s.githubAccountId ?? ''} onchange={(e) => patch({ githubAccountId: e.currentTarget.value || null })}>
+							{#if s.githubAccountId && !data.githubAccounts.some((a) => a.id === s.githubAccountId)}<option value={s.githubAccountId} disabled>{data.runsAs?.github?.name ?? 'Its connection'} · someone's own: not used here</option>{/if}
 							{#each data.githubAccounts as a (a.id)}<option value={a.id}>{githubLabel(a)}</option>{/each}
 							<option value="">None</option>
 						</select>
+						{#if s.shared}<p class="mt-1 text-xs text-muted-foreground">Shared: the organization's connections only. Nobody should sign in to GitHub in it with their own account.</p>{/if}
 					</div>
+					{#if !setup}
+						<p class="text-xs text-muted-foreground">An admin changes the rest of what this shared session runs as.</p>
+					{:else}
 					{#if data.awsProfiles.length || s.awsProfileIds.length}
 						<div>
 							<span class="label flex items-center gap-1.5"><BrandIcon brand="bedrock" class="size-3.5" />AWS</span>
@@ -690,6 +710,13 @@
 						<Switch checked={rcAvailable && s.remoteControl} disabled={!rcAvailable} label="Remote Control" onchange={(v) => patch({ remoteControl: v })} />
 					</div>
 					<p class="text-xs text-muted-foreground">Changes apply the next time {agentName} starts (Session → Continue newest conversation).</p>
+					{#if data.expiryDefaults}
+						<!-- Its own expiry, at once: empty follows Settings → General (or its Linear rule's, set when it started). -->
+						<div>
+							<ExpiryFields id="s-exp" idleStopHours={s.idleStopHours} deleteStoppedDays={s.deleteStoppedDays} defaults={data.expiryDefaults} onchange={(v) => patchExpiry(v)} />
+							<p class="mt-1 text-xs text-muted-foreground">Empty: the defaults for {s.linear ? 'sessions automations start' : 'sessions people start'} (Settings → General). 0: never.</p>
+						</div>
+					{/if}
 					{/if}
 					<div class="space-y-1.5 rounded-lg border border-border bg-background p-2.5">
 						<p class="flex items-center justify-between text-xs">
