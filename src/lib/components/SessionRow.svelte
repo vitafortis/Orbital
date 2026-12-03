@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { CircleStop, MoreHorizontal, Pin, PinOff, Play, Trash2, Users } from '@lucide/svelte';
+	import { Archive, ArchiveRestore, CircleStop, MoreHorizontal, Pin, PinOff, Play, Trash2, Users } from '@lucide/svelte';
 	import Menu, { type MenuItem } from './Menu.svelte';
 	import StateDot from './StateDot.svelte';
 	import { canChangeSetup, canControl } from '#lib/access.ts';
 	import { ago } from '#lib/client/format.ts';
-	import { deleteSession, startSession, stopSession } from '#lib/client/sessions.ts';
+	import { archiveSession, deleteSession, startSession, stopSession } from '#lib/client/sessions.ts';
 	import { useSessions } from '#lib/client/state.svelte.ts';
 	import { repoLabel } from '#lib/launch.ts';
 	import { displayState } from '#lib/session-state.ts';
@@ -14,8 +14,8 @@
 	/**
 	 * One session in the sidebar: its state as a dot, its name, and one short fact on the right
 	 * (needs you, working, failed, its pull request, or how long ago). Hovering swaps the fact
-	 * for Pin and a ⋯ menu (Pin, Start or Stop, Delete), which a right-click opens too; P pins
-	 * the focused row. `compact`: the collapsed sidebar, a dot only.
+	 * for Pin and a ⋯ menu (Pin, Start or Stop, Archive, Delete), which a right-click opens too;
+	 * P pins the focused row, E archives it. `compact`: the collapsed sidebar, a dot only.
 	 */
 	let { s, pinned, onpin, compact = false }: { s: Session; pinned: boolean; onpin: () => void; compact?: boolean } = $props();
 
@@ -48,14 +48,24 @@
 	const items = $derived<MenuItem[]>([
 		{ label: pinned ? 'Unpin' : 'Pin to the top', icon: pinned ? PinOff : Pin, onclick: onpin },
 		...(canControl(viewer, s) ? [running ? { label: 'Stop', hint: 'Keeps the repo and conversations', icon: CircleStop, onclick: () => void stopSession(s) } : { label: 'Start', hint: 'Continue the newest conversation', icon: Play, onclick: () => void startSession(s) }] : []),
-		// Deleting asks first; from the session's own page, it goes back to the overview.
-		...(canChangeSetup(viewer, s) ? ['separator' as const, { label: 'Delete…', icon: Trash2, danger: true, onclick: () => void deleteSession(s, active ? '/' : '') }] : [])
+		// Archive keeps it, out of the way; deleting asks first, and from the session's own page goes back to the overview.
+		...(canChangeSetup(viewer, s)
+			? [
+					s.archivedAt ? { label: 'Unarchive', icon: ArchiveRestore, onclick: () => void archiveSession(s, false) } : { label: 'Archive', hint: 'Stop it and keep it, out of the sidebar', icon: Archive, onclick: () => void archiveSession(s) },
+					'separator' as const,
+					{ label: 'Delete…', icon: Trash2, danger: true, onclick: () => void deleteSession(s, active ? '/' : '') }
+				]
+			: [])
 	]);
 
 	function onkeydown(e: KeyboardEvent) {
-		if (e.key === 'p' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.key === 'p') {
 			e.preventDefault();
 			onpin();
+		} else if (e.key === 'e' && !s.archivedAt && canChangeSetup(viewer, s)) {
+			e.preventDefault();
+			void archiveSession(s);
 		}
 	}
 </script>

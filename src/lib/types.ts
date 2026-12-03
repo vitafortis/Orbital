@@ -209,6 +209,8 @@ export interface Session {
 	shared: boolean;
 	/** Its owner lets everyone watch it, whatever Sign-in & users says about other people's sessions. */
 	watchable: boolean;
+	/** Put away: stopped, kept (expiry doesn't delete it), and out of the sidebar and the lists. Starting it brings it back. */
+	archivedAt: string | null;
 	/** Docker container name: orbital-<repo>, with -2, -3… for more sessions on one repo. */
 	containerName: string;
 	kind: SessionKind;
@@ -235,6 +237,9 @@ export interface Session {
 	model: string | null;
 	permissionMode: PermissionMode;
 	remoteControl: boolean;
+	/** Its own expiry, instead of the defaults in Settings → General: hours idle, days stopped; 0 never; null the default. */
+	idleStopHours: number | null;
+	deleteStoppedDays: number | null;
 	status: SessionStatus;
 	containerId: string | null;
 	error: string | null;
@@ -261,6 +266,9 @@ export interface SessionInput {
 	permissionMode: PermissionMode;
 	remoteControl: boolean;
 	prompt: string | null;
+	/** Its own expiry (see Session); null or absent: the default. */
+	idleStopHours?: number | null;
+	deleteStoppedDays?: number | null;
 }
 
 /** What Claude is doing right now, read from the terminal. */
@@ -460,6 +468,9 @@ export interface LinearRule {
 	comment: boolean;
 	/** Move the issue to the team's first "started" state. */
 	moveToStarted: boolean;
+	/** Its sessions' expiry, instead of the automation defaults in Settings → General; null: those defaults. */
+	idleStopHours: number | null;
+	deleteStoppedDays: number | null;
 	enabled: boolean;
 	createdAt: string;
 	lastCheckedAt: string | null;
@@ -487,9 +498,15 @@ export interface Settings {
 	/** Per-container limits; 0 means none. */
 	memoryMb: number;
 	cpus: number;
-	/** Expiry, to keep sessions short-lived: stop one idle this many hours, delete one stopped this many days; 0 means never. */
+	/**
+	 * Expiry, to keep sessions short-lived: stop one idle this many hours, delete one stopped
+	 * this many days; 0 means never. For sessions people start, then for those automations
+	 * start (a Linear rule); a rule or a session can set its own.
+	 */
 	idleStopHours: number;
 	deleteStoppedDays: number;
+	autoIdleStopHours: number;
+	autoDeleteStoppedDays: number;
 	defaultModel: string;
 	defaultPermissionMode: PermissionMode;
 	defaultRemoteControl: boolean;

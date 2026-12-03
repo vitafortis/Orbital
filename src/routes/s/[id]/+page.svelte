@@ -2,6 +2,8 @@
 	import {
 		Pin,
 		PinOff,
+		Archive,
+		ArchiveRestore,
 		Users,
 		ArrowDown,
 		ArrowDownToLine,
@@ -42,6 +44,7 @@
 	import StateDot from '#lib/components/StateDot.svelte';
 	import Switch from '#lib/components/Switch.svelte';
 	import NamesOnly from '#lib/components/NamesOnly.svelte';
+	import ExpiryFields from '#lib/components/ExpiryFields.svelte';
 	import LinkBar from '#lib/components/LinkBar.svelte';
 	import AwsProfilePicker from '#lib/components/AwsProfilePicker.svelte';
 	import BrandIcon from '#lib/components/BrandIcon.svelte';
@@ -51,7 +54,7 @@
 	import { api, errorMessage } from '#lib/client/api.ts';
 	import { copyText } from '#lib/client/clipboard.ts';
 	import { ago, githubLabel, until } from '#lib/client/format.ts';
-	import { attachFiles, deleteSession, relaunchAgent, sendToSession, startSession, stopSession, type Launch } from '#lib/client/sessions.ts';
+	import { archiveSession, attachFiles, deleteSession, relaunchAgent, sendToSession, startSession, stopSession, type Launch } from '#lib/client/sessions.ts';
 	import QuestionBar from '#lib/components/QuestionBar.svelte';
 	import ReadView from '#lib/components/ReadView.svelte';
 	import TodoList from '#lib/components/TodoList.svelte';
@@ -297,6 +300,15 @@
 		summarizing = false;
 	}
 
+	async function patchExpiry(body: Pick<Session, 'idleStopHours' | 'deleteStoppedDays'>) {
+		try {
+			upsertSession(await api.patch<Session>(`/api/sessions/${s.id}`, body));
+			toast('success', 'Saved', 'Expiry applies from now.');
+		} catch (err) {
+			toast('error', "Couldn't save", errorMessage(err));
+		}
+	}
+
 	async function patch(body: Partial<Session>) {
 		try {
 			upsertSession(await api.patch<Session>(`/api/sessions/${s.id}`, body));
@@ -387,7 +399,14 @@
 		{ label: 'New conversation', hint: 'Fresh context, same repo and branch', icon: FilePlus2, onclick: () => launch({ mode: 'new' }) },
 		'separator' as const,
 		{ label: running ? 'Stop session' : 'Start session', hint: running ? 'Keeps the repo and conversations' : 'Continue the newest conversation', icon: running ? CircleStop : Play, onclick: () => act(() => (running ? stopSession(s) : startSession(s))) },
-		...(setup ? [{ label: 'Delete session', icon: Trash2, danger: true, onclick: () => deleteSession(s) }] : [])
+		...(setup
+			? [
+					s.archivedAt
+						? { label: 'Unarchive', hint: 'Back in the sidebar and the lists', icon: ArchiveRestore, onclick: () => archiveSession(s, false) }
+						: { label: 'Archive', hint: 'Stop it and keep it, out of the sidebar', icon: Archive, onclick: () => archiveSession(s) },
+					{ label: 'Delete session', icon: Trash2, danger: true, onclick: () => deleteSession(s) }
+				]
+			: [])
 	]);
 </script>
 
@@ -499,6 +518,12 @@
 
 	<!-- What it runs as, and whose: the organization's accounts, or its owner's own. Watching
 	     someone else's session says so first. -->
+	{#if s.archivedAt}
+		<div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground sm:px-4">
+			<Archive class="size-3.5" />Archived {ago(s.archivedAt)}: kept, out of the sidebar, and expiry leaves it. Starting it brings it back.
+			{#if setup}<button class="font-medium text-primary hover:underline" onclick={() => archiveSession(s, false)}>Unarchive</button>{/if}
+		</div>
+	{/if}
 	{#if data.runsAs && runsAsWarns}
 		{@const r = data.runsAs}
 		{@const owned = [r.model?.own && 'Claude account', r.github?.own && 'GitHub sign-in', r.notion && 'Notion'].filter(Boolean)}
@@ -757,6 +782,13 @@
 						<Switch checked={rcAvailable && s.remoteControl} disabled={!rcAvailable} label="Remote Control" onchange={(v) => patch({ remoteControl: v })} />
 					</div>
 					<p class="text-xs text-muted-foreground">Changes apply the next time {agentName} starts (Session → Continue newest conversation).</p>
+					{#if data.expiryDefaults}
+						<!-- Its own expiry, at once: empty follows Settings → General (or its Linear rule's, set when it started). -->
+						<div>
+							<ExpiryFields id="s-exp" idleStopHours={s.idleStopHours} deleteStoppedDays={s.deleteStoppedDays} defaults={data.expiryDefaults} onchange={(v) => patchExpiry(v)} />
+							<p class="mt-1 text-xs text-muted-foreground">Empty: the defaults for {s.linear ? 'sessions automations start' : 'sessions people start'} (Settings → General). 0: never.</p>
+						</div>
+					{/if}
 					{/if}
 					<div class="space-y-1.5 rounded-lg border border-border bg-background p-2.5">
 						<p class="flex items-center justify-between text-xs">

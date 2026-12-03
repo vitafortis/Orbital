@@ -94,7 +94,10 @@
 	});
 	/** Whether the view options let a session in: pinned ones and the open one always. */
 	function listed(s: Session): boolean {
-		if (pinned.includes(s.id) || page.url.pathname === `/s/${s.id}`) return true;
+		if (page.url.pathname === `/s/${s.id}`) return true;
+		// Archived: out of the way (Sessions → Archived), pinned or not.
+		if (s.archivedAt) return false;
+		if (pinned.includes(s.id)) return true;
 		if (view.show === 'online' && (s.status === 'stopped' || s.status === 'error')) return false;
 		if (view.who === 'people' && s.linear) return false;
 		if (view.who === 'mine' && !(s.ownerId && s.ownerId === data.viewer?.id)) return false;
@@ -111,7 +114,8 @@
 	const pinnedRows = $derived(found.filter((s) => pinned.includes(s.id)));
 	const recentRows = $derived(found.filter((s) => !pinned.includes(s.id)));
 	const needsYou = $derived(shown.list.filter((s) => displayState(s, shown.live[s.id]) === 'waiting'));
-	const hidden = $derived(ordered.length - visible.length);
+	// What the view options leave out (archived sessions aren't counted: they have their own place).
+	const hidden = $derived(ordered.filter((s) => !s.archivedAt).length - visible.filter((s) => !s.archivedAt).length);
 
 	async function logout() {
 		const r = await api.post<{ redirect: string | null }>('/api/auth/logout');

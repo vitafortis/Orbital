@@ -236,6 +236,12 @@ function migrate(h: DatabaseSync) {
 	// organization's: shared.
 	if (!cols.has('shared')) h.exec(`ALTER TABLE sessions ADD COLUMN shared INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET shared = 1 WHERE owner_id IS NULL OR owner_id = 'open';`);
 	add('watchable', 'INTEGER NOT NULL DEFAULT 0');
+	add('archived_at', 'TEXT');
+	// A session's (and a rule's) own expiry; null: the defaults.
+	add('idle_stop_hours', 'REAL');
+	add('delete_stopped_days', 'REAL');
+	if (!ruleCols.has('idle_stop_hours')) h.exec('ALTER TABLE linear_rules ADD COLUMN idle_stop_hours REAL');
+	if (!ruleCols.has('delete_stopped_days')) h.exec('ALTER TABLE linear_rules ADD COLUMN delete_stopped_days REAL');
 	const profileCols = new Set((h.prepare(`SELECT name FROM pragma_table_info('profiles')`).all() as { name: string }[]).map((c) => c.name));
 	if (!profileCols.has('aws_profiles')) h.exec(`ALTER TABLE profiles ADD COLUMN aws_profiles TEXT NOT NULL DEFAULT '[]'`);
 	h.exec(`
@@ -324,6 +330,8 @@ export function defaultSettings(): Settings {
 		memoryMb: 0,
 		idleStopHours: 0,
 		deleteStoppedDays: 0,
+		autoIdleStopHours: 0,
+		autoDeleteStoppedDays: 0,
 		cpus: 0,
 		defaultModel: '',
 		defaultPermissionMode: 'default',
@@ -785,6 +793,7 @@ function toSession(r: Row): Session {
 		ownerId: (r.owner_id as string) ?? null,
 		shared: !!r.shared,
 		watchable: !!r.watchable,
+		archivedAt: (r.archived_at as string) ?? null,
 		repoUrl: r.repo_url as string,
 		repoFullName: (r.repo_full_name as string) ?? null,
 		repoDir: r.repo_dir as string,
@@ -812,7 +821,9 @@ function toSession(r: Row): Session {
 		rcUrl: (r.rc_url as string) ?? null,
 		createdAt: r.created_at as string,
 		lastStartedAt: (r.last_started_at as string) ?? null,
-		stoppedAt: (r.stopped_at as string) ?? null
+		stoppedAt: (r.stopped_at as string) ?? null,
+		idleStopHours: (r.idle_stop_hours as number) ?? null,
+		deleteStoppedDays: (r.delete_stopped_days as number) ?? null
 	};
 }
 
@@ -844,8 +855,9 @@ export function createSession(
 		.prepare(
 			`INSERT INTO sessions (id, name, repo_url, repo_full_name, repo_dir, base_branch, new_branch, claude_account_id,
 				github_account_id, model, permission_mode, remote_control, status, created_at,
-				container_name, kind, skill, checkout_pr, linear_issue_id, linear_identifier, linear_url, aws_profiles, owner_id, shared)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				container_name, kind, skill, checkout_pr, linear_issue_id, linear_identifier, linear_url, aws_profiles, owner_id, shared,
+				idle_stop_hours, delete_stopped_days)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 		)
 		.run(
 			id,
@@ -871,7 +883,9 @@ export function createSession(
 			JSON.stringify(input.awsProfileIds ?? []),
 			input.ownerId ?? null,
 			// Automations' sessions (no owner), and those started with sign-in off, are shared.
-			input.shared || !input.ownerId || input.ownerId === 'open' ? 1 : 0
+			input.shared || !input.ownerId || input.ownerId === 'open' ? 1 : 0,
+			input.idleStopHours ?? null,
+			input.deleteStoppedDays ?? null
 		);
 	return getSession(id)!;
 }
@@ -887,15 +901,22 @@ export function setSessionContainerName(id: string, name: string) {
 }
 
 /** Fields that can change after creation; they apply from the next launch. */
+/** Archives the session (now), or brings it back (null). */
+export function setSessionArchived(id: string, archived: boolean) {
+	db().prepare('UPDATE sessions SET archived_at = ? WHERE id = ?').run(archived ? now() : null, id);
+}
+
 export function setSessionOwner(id: string, ownerId: string | null) {
 	db().prepare('UPDATE sessions SET owner_id = ? WHERE id = ?').run(ownerId, id);
 }
 
 export function updateSession(
 	id: string,
-	patch: Partial<Pick<Session, 'name' | 'model' | 'permissionMode' | 'remoteControl' | 'accountId' | 'githubAccountId' | 'awsProfileIds' | 'shared' | 'watchable'>>
+	patch: Partial<Pick<Session, 'name' | 'model' | 'permissionMode' | 'remoteControl' | 'accountId' | 'githubAccountId' | 'awsProfileIds' | 'shared' | 'watchable' | 'idleStopHours' | 'deleteStoppedDays'>>
 ) {
 	const cols: Record<string, string> = {
+		idleStopHours: 'idle_stop_hours',
+		deleteStoppedDays: 'delete_stopped_days',
 		shared: 'shared',
 		watchable: 'watchable',
 		name: 'name',
@@ -969,6 +990,8 @@ function toRule(r: Row): LinearRule {
 		comment: !!r.comment,
 		moveToStarted: !!r.move_to_started,
 		enabled: !!r.enabled,
+		idleStopHours: (r.idle_stop_hours as number) ?? null,
+		deleteStoppedDays: (r.delete_stopped_days as number) ?? null,
 		createdAt: r.created_at as string,
 		lastCheckedAt: (r.last_checked_at as string) ?? null,
 		lastError: (r.last_error as string) ?? null
@@ -1001,6 +1024,8 @@ const RULE_COLS = [
 	['prompt', 'prompt'],
 	['comment', 'comment'],
 	['move_to_started', 'moveToStarted'],
+	['idle_stop_hours', 'idleStopHours'],
+	['delete_stopped_days', 'deleteStoppedDays'],
 	['enabled', 'enabled']
 ] as const;
 
@@ -1406,4 +1431,64 @@ export function setLibrarySkillDescription(id: string, description: string) {
 export function getLibrarySkillFiles(id: string): Record<string, string> {
 	const r = db().prepare('SELECT files FROM library_skills WHERE id = ?').get(id) as { files: string | null } | undefined;
 	return r?.files ? (JSON.parse(r.files) as Record<string, string>) : {};
+}
+
+// ── merging users ──────────────────────────────────────────────────────
+
+export type MergeResult = { sessions: number; accounts: number; github: number; notion: boolean; sso: boolean; password: boolean; role: UserRole };
+
+/**
+ * Merges one user into another, for one person who ended up as two (a password account and a
+ * single sign-on one with another email, say): `into` gets `from`'s sessions, own model
+ * accounts and GitHub connections; their Notion, single sign-on link and password where it
+ * has none of its own; and the higher of their lasting roles. Then `from` is removed. All or
+ * nothing.
+ */
+export function mergeUser(fromId: string, intoId: string): MergeResult {
+	const from = getUser(fromId);
+	const into = getUser(intoId);
+	if (!from || !into) throw new BadRequest('User not found');
+	if (from.id === into.id) throw new BadRequest('Pick another user to merge into');
+	const h = db();
+	const moved = (table: string) => Number(h.prepare(`UPDATE ${table} SET owner_id = ? WHERE owner_id = ?`).run(into.id, from.id).changes);
+	const RANK: Record<UserRole, number> = { viewer: 0, member: 1, admin: 2 };
+	h.exec('BEGIN');
+	try {
+		const result: MergeResult = { sessions: moved('sessions'), accounts: moved('claude_accounts'), github: moved('github_accounts'), notion: false, sso: false, password: false, role: into.baseRole };
+		// Notion's tokens are sealed per person: open with the old, seal with the new.
+		const notion = getNotionConnection(from.id);
+		if (notion && !getNotionConnection(into.id)) {
+			const secret = getNotionSecret(from.id);
+			if (secret) {
+				saveNotionConnection(into.id, secret, notion.expiresAt);
+				result.notion = true;
+			}
+		}
+		if (from.ssoLinked && !into.ssoLinked) {
+			const subject = (h.prepare('SELECT sso_subject FROM users WHERE id = ?').get(from.id) as { sso_subject: string }).sso_subject;
+			linkSso(from.id, null);
+			linkSso(into.id, subject);
+			result.sso = true;
+		}
+		if (from.hasPassword && !into.hasPassword) {
+			h.prepare('UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE id = ?) WHERE id = ?').run(from.id, into.id);
+			result.password = true;
+		}
+		if (RANK[from.baseRole] > RANK[into.baseRole]) {
+			// Set by hand, so the sign-in rules don't take it back at the next sign-in.
+			h.prepare('UPDATE users SET role = ?, role_pinned = 1 WHERE id = ?').run(from.baseRole, into.id);
+			result.role = from.baseRole;
+		}
+		h.prepare('DELETE FROM users WHERE id = ?').run(from.id);
+		h.exec('COMMIT');
+		return result;
+	} catch (err) {
+		h.exec('ROLLBACK');
+		throw err;
+	}
+}
+
+/** Hands someone's own model account or GitHub connection to the organization. */
+export function giveToOrganization(what: 'model' | 'github', id: string): boolean {
+	return db().prepare(`UPDATE ${what === 'model' ? 'claude_accounts' : 'github_accounts'} SET owner_id = NULL WHERE id = ?`).run(id).changes > 0;
 }

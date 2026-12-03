@@ -174,13 +174,22 @@
 		}
 	}
 
+	/** An account check; signed in again, it also says which sessions' agents restarted for it. */
+	type Checked = ModelAccount & { refreshed?: { restarted: string[]; later: string[] } };
+	function refreshedNote(r: Checked): string | undefined {
+		const f = r.refreshed;
+		if (!f || (!f.restarted.length && !f.later.length)) return undefined;
+		const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+		return [f.restarted.length ? `Restarted the agent in ${list(f.restarted)}, on its newest conversation.` : '', f.later.length ? `${list(f.later)} will restart once ${f.later.length === 1 ? 'it finishes' : 'they finish'} working.` : ''].filter(Boolean).join(' ');
+	}
+
 	async function finishLogin() {
 		const a = login;
 		if (!a) return;
 		finishing = true;
 		try {
-			const r = await api.del<ModelAccount>(`/api/model-accounts/${a.id}/login`);
-			if (r.status === 'signed_in') toast('success', `Signed in${r.email ? ` as ${r.email}` : ''}`);
+			const r = await api.del<Checked>(`/api/model-accounts/${a.id}/login`);
+			if (r.status === 'signed_in') toast('success', `Signed in${r.email ? ` as ${r.email}` : ''}`, refreshedNote(r));
 			else toast('info', 'Not signed in yet', 'Run the sign-in again whenever you like.');
 		} catch (err) {
 			toast('error', "Couldn't check the sign-in", errorMessage(err));
@@ -272,8 +281,8 @@
 	async function check(a: ModelAccount) {
 		checking = a.id;
 		try {
-			const r = await api.post<ModelAccount>(`/api/model-accounts/${a.id}/check`);
-			if (r.status === 'signed_in') toast('success', `${a.name} works`, r.email ?? undefined);
+			const r = await api.post<Checked>(`/api/model-accounts/${a.id}/check`);
+			if (r.status === 'signed_in') toast('success', `${a.name} works`, refreshedNote(r) ?? r.email ?? undefined);
 			else if (r.status === 'signed_out') toast('error', ACCOUNT_KINDS[a.kind].signIn ? `${a.name} isn't signed in` : `${a.name} doesn't work`);
 			else toast('info', `Couldn't tell whether ${a.name} works`);
 		} catch (err) {
@@ -521,6 +530,23 @@
 		}
 	}
 
+	/** Hands someone's own account (yours, or another person's) to the organization. */
+	async function toOrganization(what: 'model' | 'github', id: string, name: string) {
+		const ok = await confirmAction({
+			title: `Make ${name} the organization's?`,
+			body: 'Every member can then pick it for their sessions, and only admins change it. Sessions already using it keep it.',
+			confirmLabel: "Make it the organization's"
+		});
+		if (!ok) return;
+		try {
+			await api.post(`/api/${what === 'model' ? 'model-accounts' : 'github-accounts'}/${id}/organization`);
+			toast('success', `${name} is the organization's now`);
+			await invalidateAll();
+		} catch (err) {
+			toast('error', "Couldn't hand it over", errorMessage(err));
+		}
+	}
+
 	async function removeOthers(o: (typeof data.othersOwn)[number]) {
 		const ok = await confirmAction({
 			title: `Remove ${o.owner}'s ${o.name}?`,
@@ -570,6 +596,7 @@
 			<button class="btn btn-ghost btn-sm" disabled={checking === a.id} onclick={() => check(a)}>
 				{#if checking === a.id}<LoaderCircle class="animate-spin" />{:else}<RefreshCw />{/if}Check
 			</button>
+			{#if admin && a.ownerId}<button class="btn btn-ghost btn-icon btn-sm" title="Make it the organization's: every member can pick it" onclick={() => toOrganization('model', a.id, a.name)}><Building2 /></button>{/if}
 			<button class="btn btn-ghost btn-icon btn-sm" title="Edit" onclick={() => openEdit(a)}><Pencil /></button>
 			<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Remove" onclick={() => removeAccount(a)}><Trash2 /></button>
 		</div>
@@ -605,6 +632,7 @@
 		<div class="ml-auto flex items-center gap-1">
 			<button class="btn btn-ghost btn-icon btn-sm" title="Refresh organizations" onclick={() => refreshGithub(a)}><RefreshCw /></button>
 			<button class="btn btn-ghost btn-sm" title="Ask GitHub what this token can see" onclick={() => openCheck(a)}>Check access</button>
+			{#if admin && a.ownerId}<button class="btn btn-ghost btn-icon btn-sm" title="Make it the organization's: every member can pick it" onclick={() => toOrganization('github', a.id, githubLabel(a))}><Building2 /></button>{/if}
 			<button class="btn btn-ghost btn-icon btn-sm" title="Rename or replace the token" onclick={() => openToken(a)}><Pencil /></button>
 			<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Disconnect" onclick={() => removeGithub(a)}><Trash2 /></button>
 		</div>
@@ -792,7 +820,8 @@
 							{#if o.what === 'github'}<BrandIcon brand="github" class="size-4" />{:else if KIND_BRAND[o.kind as AccountKind]}<BrandIcon brand={KIND_BRAND[o.kind as AccountKind]!} class="size-4" />{/if}
 							<span class="font-medium">{o.name}</span>
 							<span class="text-xs text-muted-foreground">{o.what === 'model' ? ACCOUNT_KINDS[o.kind as AccountKind]?.label : 'GitHub'} · {o.owner}'s · added {ago(o.createdAt)}</span>
-							<button class="btn btn-ghost btn-icon btn-sm ml-auto hover:text-danger" title="Remove" onclick={() => removeOthers(o)}><Trash2 /></button>
+							<button class="btn btn-ghost btn-sm ml-auto" title="Every member can pick it for their sessions; {o.owner} keeps using it" onclick={() => toOrganization(o.what, o.id, `${o.owner}'s ${o.name}`)}><Building2 />Make the organization's</button>
+							<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Remove" onclick={() => removeOthers(o)}><Trash2 /></button>
 						</div>
 					{/each}
 				</div>

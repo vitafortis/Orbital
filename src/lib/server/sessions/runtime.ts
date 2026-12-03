@@ -30,6 +30,7 @@ import {
 	getReplyStyle,
 	getSettings,
 	listSessions,
+	setSessionArchived,
 	setSessionContainerName,
 	setSessionState
 } from '../store.ts';
@@ -206,6 +207,8 @@ export async function startSession(id: string, launch?: LaunchMode): Promise<Ses
 		throw new Conflict('This session is already running');
 	}
 	inFlight.add(id);
+	// Starting an archived session brings it back.
+	if (s.archivedAt) setSessionArchived(id, false);
 	setSessionState(id, { status: 'starting', error: null });
 	try {
 		const settings = getSettings();

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { ArrowRight, ChevronDown, ListChecks, CircleAlert, GitBranch, ListTodo, LoaderCircle, Play, Send, Sparkles, CircleStop, Trash2, Wrench } from '@lucide/svelte';
+	import { Archive, ArrowRight, ChevronDown, ListChecks, CircleAlert, GitBranch, ListTodo, LoaderCircle, Play, Send, Sparkles, CircleStop, Trash2, Wrench } from '@lucide/svelte';
 	import { repoLabel } from '#lib/launch.ts';
 	import StateBadge from './StateBadge.svelte';
 	import BrandIcon from './BrandIcon.svelte';
@@ -9,7 +9,7 @@
 	import QuestionBar from './QuestionBar.svelte';
 	import { findQuestion } from '#lib/pane.ts';
 	import { ago, until } from '#lib/client/format.ts';
-	import { deleteSession, sendToSession, startSession, stopSession } from '#lib/client/sessions.ts';
+	import { archiveSession, deleteSession, sendToSession, startSession, stopSession } from '#lib/client/sessions.ts';
 	import Menu from './Menu.svelte';
 	import { AGENT_LABEL } from '#lib/providers.ts';
 	import { displayState, glowClass } from '#lib/session-state.ts';
@@ -45,7 +45,12 @@
 	const endItems = $derived([
 		...(running ? [{ label: 'Stop', hint: 'Keeps the repo and conversations', icon: CircleStop, onclick: () => act(() => stopSession(s)) }] : []),
 		// A shared session is the organization's: admins delete it.
-		...(canChangeSetup(page.data.viewer, s) ? [{ label: 'Delete session', hint: 'Its clone, home folder and conversations', icon: Trash2, danger: true, onclick: () => act(() => deleteSession(s, '')) }] : [])
+		...(canChangeSetup(page.data.viewer, s)
+			? [
+					{ label: 'Archive', hint: 'Stop it and keep it, out of the sidebar', icon: Archive, onclick: () => act(() => archiveSession(s)) },
+					{ label: 'Delete session', hint: 'Its clone, home folder and conversations', icon: Trash2, danger: true, onclick: () => act(() => deleteSession(s, '')) }
+				]
+			: [])
 	]);
 
 	async function act(fn: () => Promise<void>) {

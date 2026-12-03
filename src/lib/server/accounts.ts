@@ -11,6 +11,8 @@ import { containerLogs, createContainer, exec, inspectContainer, listContainers,
 import { BadRequest } from './http.ts';
 import { agentSetup } from './providers.ts';
 import { getAccount, getAccountSecrets, getSettings, setAccountStatus } from './store.ts';
+import { liveState } from './sessions/live.ts';
+import { refreshAfterSignIn } from './sessions/relogin.ts';
 import { ensureImage, LABELS, parseEnvLines, removeOwned } from './sessions/runtime.ts';
 import { abs, accountRel, backing, ensureDirs, mountSpec } from './sessions/storage.ts';
 import { extractLinks, findDeviceCode } from '#lib/pane.ts';
@@ -208,15 +210,18 @@ async function accountStatus(a: ModelAccount): Promise<Status> {
 
 /**
  * Checks that the account works and saves the result. With `strict`, a failure the person
- * should hear about (a rejected key, a provider error) is thrown after saving.
+ * should hear about (a rejected key, a provider error) is thrown after saving. Signed in again
+ * after being signed out: its running sessions' agents restart, to pick up the new sign-in
+ * (`refreshed` says which, and which wait for their agent to finish working).
  */
-export async function checkAccount(accountId: string, strict = false): Promise<ModelAccount> {
+export async function checkAccount(accountId: string, strict = false): Promise<ModelAccount & { refreshed?: { restarted: string[]; later: string[] } }> {
 	const a = getAccount(accountId);
 	if (!a) throw new Error('Account not found');
 	const { error, ...status } = await accountStatus(a);
 	setAccountStatus(accountId, status);
 	if (strict && error) throw new BadRequest(error);
-	return getAccount(accountId)!;
+	const refreshed = a.status !== 'signed_in' && status.status === 'signed_in' ? await refreshAfterSignIn(accountId, liveState) : undefined;
+	return { ...getAccount(accountId)!, ...(refreshed ? { refreshed } : {}) };
 }
 
 /** Removes an account's containers and its config folder (login, settings, transcripts). */
