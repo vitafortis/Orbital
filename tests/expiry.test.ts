@@ -47,6 +47,13 @@ test('what is due is stopped or deleted; a failure is left for the next poll', a
 	assert.deepEqual(later.stopped, ['d']);
 });
 
+test('an archived session is kept: expiry never deletes it', () => {
+	const stopped = { id: 'arch', status: 'stopped' as const, lastStartedAt: null, stoppedAt: at(now - 30 * 24 * H), createdAt: at(now - 40 * 24 * H) };
+	const live = { state: 'unknown' as const, summary: null };
+	assert.ok(expiryTimes(stopped, live, settings).deletesAt, 'not archived: due');
+	assert.equal(expiryTimes({ ...stopped, archivedAt: at(now - 20 * 24 * H) }, live, settings).deletesAt, null);
+});
+
 test("a session's expiry: its own, else the defaults for people's or automations' sessions", () => {
 	const settings = { idleStopHours: 8, deleteStoppedDays: 7, autoIdleStopHours: 1, autoDeleteStoppedDays: 0.5 };
 	const issue = { issueId: 'i', identifier: 'ENG-1', url: 'https://linear.app/x' };

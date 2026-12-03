@@ -62,6 +62,10 @@ The sidebar's To do badge counts the open items across your sessions. Orbital ad
 
 Changes to a session's account, GitHub connection, model, permissions or Remote Control apply the next time the agent starts. A new GitHub connection or AWS profile takes effect at once, without a restart.
 
+### Archive
+
+**Archive** (in the session's menu, or on its card in Sessions) puts a session away without deleting it: it stops, keeps its clone, home folder and conversations, leaves the sidebar and the Online and Offline lists, and expiry never deletes it. Archived sessions are under **Archived** at the bottom of Sessions, with **Unarchive** and **Delete**. Starting an archived session brings it back. Whoever may delete a session may archive it.
+
 ### Expiry
 
 Expiry keeps sessions short-lived. A running session that's idle for a set time stops, and a stopped session is deleted a set time later, with its clone and conversations. Idle means no new conversation and nothing typed in its terminals; a session whose agent is working is never idle. Pushed commits stay on GitHub.

@@ -236,6 +236,7 @@ function migrate(h: DatabaseSync) {
 	// organization's: shared.
 	if (!cols.has('shared')) h.exec(`ALTER TABLE sessions ADD COLUMN shared INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET shared = 1 WHERE owner_id IS NULL OR owner_id = 'open';`);
 	add('watchable', 'INTEGER NOT NULL DEFAULT 0');
+	add('archived_at', 'TEXT');
 	// A session's (and a rule's) own expiry; null: the defaults.
 	add('idle_stop_hours', 'REAL');
 	add('delete_stopped_days', 'REAL');
@@ -792,6 +793,7 @@ function toSession(r: Row): Session {
 		ownerId: (r.owner_id as string) ?? null,
 		shared: !!r.shared,
 		watchable: !!r.watchable,
+		archivedAt: (r.archived_at as string) ?? null,
 		repoUrl: r.repo_url as string,
 		repoFullName: (r.repo_full_name as string) ?? null,
 		repoDir: r.repo_dir as string,
@@ -899,6 +901,11 @@ export function setSessionContainerName(id: string, name: string) {
 }
 
 /** Fields that can change after creation; they apply from the next launch. */
+/** Archives the session (now), or brings it back (null). */
+export function setSessionArchived(id: string, archived: boolean) {
+	db().prepare('UPDATE sessions SET archived_at = ? WHERE id = ?').run(archived ? now() : null, id);
+}
+
 export function setSessionOwner(id: string, ownerId: string | null) {
 	db().prepare('UPDATE sessions SET owner_id = ? WHERE id = ?').run(ownerId, id);
 }

@@ -113,14 +113,18 @@
 	});
 	/** Whether the view options let a session in: pinned ones and the open one always. */
 	function listed(s: Session): boolean {
-		if (pinned.includes(s.id) || page.url.pathname === `/s/${s.id}`) return true;
+		if (page.url.pathname === `/s/${s.id}`) return true;
+		// Archived: out of the way (Sessions → Archived), pinned or not.
+		if (s.archivedAt) return false;
+		if (pinned.includes(s.id)) return true;
 		if (view.show === 'online' && (s.status === 'stopped' || s.status === 'error')) return false;
 		if (view.who === 'people' && s.linear) return false;
 		if (view.who === 'mine' && !(s.ownerId && s.ownerId === data.viewer?.id)) return false;
 		return true;
 	}
 	const visible = $derived(ordered.filter(listed));
-	const hidden = $derived(ordered.length - visible.length);
+	// What the view options leave out (archived sessions aren't counted: they have their own place).
+	const hidden = $derived(ordered.filter((s) => !s.archivedAt).length - visible.filter((s) => !s.archivedAt).length);
 
 	/** The sidebar's second line: what the session is doing. */
 	function doing(s: Session, view: DisplayState): { text: string; tone: string } {

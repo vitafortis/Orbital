@@ -1,5 +1,7 @@
 <script lang="ts">
 	import {
+		Archive,
+		ArchiveRestore,
 		Users,
 		ArrowDown,
 		ArrowDownToLine,
@@ -50,7 +52,7 @@
 	import { api, errorMessage } from '#lib/client/api.ts';
 	import { copyText } from '#lib/client/clipboard.ts';
 	import { ago, githubLabel, until } from '#lib/client/format.ts';
-	import { attachFiles, deleteSession, relaunchAgent, sendToSession, startSession, stopSession, type Launch } from '#lib/client/sessions.ts';
+	import { archiveSession, attachFiles, deleteSession, relaunchAgent, sendToSession, startSession, stopSession, type Launch } from '#lib/client/sessions.ts';
 	import QuestionBar from '#lib/components/QuestionBar.svelte';
 	import ReadView from '#lib/components/ReadView.svelte';
 	import TodoList from '#lib/components/TodoList.svelte';
@@ -369,7 +371,14 @@
 		{ label: 'New conversation', hint: 'Fresh context, same repo and branch', icon: FilePlus2, onclick: () => launch({ mode: 'new' }) },
 		'separator' as const,
 		{ label: running ? 'Stop session' : 'Start session', hint: running ? 'Keeps the repo and conversations' : 'Continue the newest conversation', icon: running ? CircleStop : Play, onclick: () => act(() => (running ? stopSession(s) : startSession(s))) },
-		...(setup ? [{ label: 'Delete session', icon: Trash2, danger: true, onclick: () => deleteSession(s) }] : [])
+		...(setup
+			? [
+					s.archivedAt
+						? { label: 'Unarchive', hint: 'Back in the sidebar and the lists', icon: ArchiveRestore, onclick: () => archiveSession(s, false) }
+						: { label: 'Archive', hint: 'Stop it and keep it, out of the sidebar', icon: Archive, onclick: () => archiveSession(s) },
+					{ label: 'Delete session', icon: Trash2, danger: true, onclick: () => deleteSession(s) }
+				]
+			: [])
 	]);
 </script>
 
@@ -474,6 +483,12 @@
 
 	<!-- What it runs as, and whose: the organization's accounts, or its owner's own. Watching
 	     someone else's session says so first. -->
+	{#if s.archivedAt}
+		<div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground sm:px-4">
+			<Archive class="size-3.5" />Archived {ago(s.archivedAt)}: kept, out of the sidebar, and expiry leaves it. Starting it brings it back.
+			{#if setup}<button class="font-medium text-primary hover:underline" onclick={() => archiveSession(s, false)}>Unarchive</button>{/if}
+		</div>
+	{/if}
 	{#if data.runsAs}
 		{@const r = data.runsAs}
 		{@const owned = [r.model?.own && 'Claude account', r.github?.own && 'GitHub sign-in', r.notion && 'Notion'].filter(Boolean)}
