@@ -237,6 +237,8 @@ export interface Session {
 	model: string | null;
 	permissionMode: PermissionMode;
 	remoteControl: boolean;
+	/** The folder under /workspace it works in, set when it was made (see Settings.workFolder); null: its repo's name. */
+	workFolder: string | null;
 	/** Its own expiry, instead of the defaults in Settings → General: hours idle, days stopped; 0 never; null the default. */
 	idleStopHours: number | null;
 	deleteStoppedDays: number | null;
@@ -510,6 +512,12 @@ export interface Settings {
 	defaultModel: string;
 	defaultPermissionMode: PermissionMode;
 	defaultRemoteControl: boolean;
+	/**
+	 * The folder new Claude sessions work in, under /workspace: the Claude app and claude.ai
+	 * group Remote Control sessions by its name, so one name keeps them together ("Orbital").
+	 * Empty: each in a folder named after its repo, as before.
+	 */
+	workFolder: string;
 	/** Extra KEY=value lines passed to every session container. */
 	extraEnv: string;
 	/** How Orbital is reached from a browser: links in Linear comments, the SSO callback. */

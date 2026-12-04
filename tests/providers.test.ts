@@ -102,3 +102,10 @@ test('providerEnv per kind', async () => {
 	assert.deepEqual(providerEnv(acct('openai_api_key'), { apiKey: 'sk-o' }), ['OPENAI_API_KEY=sk-o']);
 	assert.deepEqual(providerEnv(acct('chatgpt'), {}), []);
 });
+
+test('a Claude session made with a work folder works there, so the Claude app groups it under that name', () => {
+	const id = '0123abcd-0000-4000-8000-000000000000';
+	assert.equal(sessionWorkdir({ id, repoDir: 'debrief', agent: 'claude', workFolder: 'Orbital' }), '/workspace/Orbital');
+	assert.equal(sessionWorkdir({ id, repoDir: 'debrief', agent: 'claude', workFolder: null }), '/workspace/debrief', 'older sessions keep their folder');
+	assert.equal(sessionWorkdir({ id, repoDir: 'debrief', agent: 'codex', workFolder: 'Orbital' }), '/workspace/0123abcd/debrief', 'Codex and Gemini: unchanged');
+});

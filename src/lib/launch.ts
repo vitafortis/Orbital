@@ -149,6 +149,6 @@ export function agentArgs(agent: Agent, opts: LaunchOptions, launch: LaunchMode)
  * Where a session's repository is inside its container. Codex and Gemini file conversations
  * by working directory, so theirs is unique per session; Claude's go by session id already.
  */
-export function sessionWorkdir(s: { id: string; repoDir: string; agent: Agent }): string {
-	return s.agent === 'claude' ? `/workspace/${s.repoDir}` : `/workspace/${s.id.slice(0, 8)}/${s.repoDir}`;
+export function sessionWorkdir(s: { id: string; repoDir: string; agent: Agent; workFolder?: string | null }): string {
+	return s.agent === 'claude' ? `/workspace/${s.workFolder ?? s.repoDir}` : `/workspace/${s.id.slice(0, 8)}/${s.repoDir}`;
 }

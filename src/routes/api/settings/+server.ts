@@ -7,6 +7,13 @@ import type { RequestHandler } from './$types';
 const IMAGE = /^[a-z0-9][a-z0-9._\-/:@]{0,250}$/i;
 const NETWORK = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/;
 
+/** The folder new Claude sessions work in: one name, letters, digits, ".", "-" and "_"; empty for each repo's name. */
+function parseWorkFolder(v: unknown): string {
+	const name = typeof v === 'string' ? v.trim() : '';
+	if (name && (!/^[A-Za-z0-9._-]{1,64}$/.test(name) || /^\.+$/.test(name))) throw new BadRequest('Name the work folder with letters, digits, ".", "-" and "_", e.g. Orbital');
+	return name;
+}
+
 export const GET: RequestHandler = () => json({ settings: getSettings(), defaults: defaultSettings() });
 
 export const PUT: RequestHandler = handler(async ({ request, locals }) => {
@@ -55,6 +62,7 @@ export const PUT: RequestHandler = handler(async ({ request, locals }) => {
 		defaultModel: parseModel(b.defaultModel) ?? '',
 		defaultPermissionMode: parsePermissionMode(b.defaultPermissionMode),
 		defaultRemoteControl: b.defaultRemoteControl !== false,
+		workFolder: parseWorkFolder(b.workFolder),
 		extraEnv,
 		publicUrl,
 		githubClientId
