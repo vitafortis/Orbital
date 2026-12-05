@@ -7,7 +7,7 @@
 @custom-variant touch (@media (pointer: coarse));
 @custom-variant mouse (@media (pointer: fine));
 
-/* The ·modern palette (pg·modern, octo·modern, debrief) in blue: primary hue 255, clear of the green
+/* The ·modern palette (Lanthorn, octo·modern, debrief) in blue: primary hue 255, clear of the green
    of --success, the amber of --warning and the red of --danger, over faintly blue-tinted neutrals. */
 :root {
 	--background: oklch(99% 0.005 255);
