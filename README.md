@@ -316,7 +316,7 @@ To try Linear rules without a workspace, point `ORB_LINEAR_API_URL` at a mock Gr
 
 `pnpm e2e` runs a smoke test against a running instance (`ORB_URL`, `ORB_EMAIL`, `ORB_PASSWORD`): it starts a session on a public repo with a throwaway, signed-out Claude account, checks the clone, both terminals, stop and resume, then deletes everything it made.
 
-Built with SvelteKit, Tailwind CSS and xterm.js, in the same style as [pg·modern](https://github.com/vitafortis/pg-modern) and [octo·modern](https://github.com/vitafortis/octo-modern).
+Built with SvelteKit, Tailwind CSS and xterm.js, in the same style as [Lanthorn](https://github.com/vitafortis/lanthorn) and [octo·modern](https://github.com/vitafortis/octo-modern).
 
 ## License
 
