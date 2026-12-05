@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import {
+		ChevronRight,
 		ListChecks,
 		Plus,
 		Moon,
@@ -112,7 +113,22 @@
 	});
 	// Pinned on top, in their own group; then the rest. Sessions that need someone also get a card.
 	const pinnedRows = $derived(found.filter((s) => pinned.includes(s.id)));
+	// The rest, online first; stopped ones in their own group, folded unless you open it (or search).
 	const recentRows = $derived(found.filter((s) => !pinned.includes(s.id)));
+	const onlineRows = $derived(recentRows.filter((s) => s.status !== 'stopped'));
+	const offlineRows = $derived(recentRows.filter((s) => s.status === 'stopped'));
+	let offlineOpen = $state(false);
+	$effect(() => {
+		try {
+			offlineOpen = localStorage.getItem('orb.sidebar.offline') === 'open';
+		} catch {}
+	});
+	function toggleOffline() {
+		offlineOpen = !offlineOpen;
+		try {
+			localStorage.setItem('orb.sidebar.offline', offlineOpen ? 'open' : 'closed');
+		} catch {}
+	}
 	const needsYou = $derived(shown.list.filter((s) => displayState(s, shown.live[s.id]) === 'waiting'));
 	// What the view options leave out (archived sessions aren't counted: they have their own place).
 	const hidden = $derived(ordered.filter((s) => !s.archivedAt).length - visible.filter((s) => !s.archivedAt).length);
@@ -178,15 +194,17 @@
 		<div class="space-y-px">
 			{#if !compact}
 				<div class="flex items-center gap-1.5 px-2.5 pb-1">
-					<a href="/" class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase hover:text-foreground" title="All sessions">{pinnedRows.length ? 'Recent' : 'Sessions'}</a>
+					<a href="/" class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase hover:text-foreground" title="All sessions">Online</a>
 					{#if !sessions.connected && signedIn}<span class="text-[0.625rem] text-muted-foreground/70" title="Live updates reconnecting">· offline</span>{/if}
 					{#if shown.list.length}<span class="ml-auto"><SidebarOptions bind:view /></span>{/if}
 				</div>
 			{/if}
-			{#each recentRows as s (s.id)}
+			{#each onlineRows as s (s.id)}
 				<SessionRow {s} pinned={false} onpin={() => togglePin(s.id)} {compact} />
 			{:else}
-				{#if !compact && !pinnedRows.length}
+				{#if !compact && recentRows.length}
+					<p class="px-2.5 pb-1 text-xs text-muted-foreground">None running.</p>
+				{:else if !compact && !pinnedRows.length}
 					{#if query}
 						<p class="px-2.5 py-3 text-xs text-muted-foreground">No session matches “{query}”.</p>
 					{:else if hidden}
@@ -199,6 +217,18 @@
 				{/if}
 			{/each}
 		</div>
+		{#if offlineRows.length}
+			<div class="space-y-px">
+				{#if !compact}
+					<button type="button" class="flex w-full items-center gap-1.5 px-2.5 pb-1 text-[0.6875rem] font-semibold tracking-wider text-muted-foreground/80 uppercase hover:text-foreground" aria-expanded={offlineOpen || !!query} onclick={toggleOffline}>
+						<ChevronRight class="size-3 transition-transform {offlineOpen || query ? 'rotate-90' : ''}" />Offline · {offlineRows.length}
+					</button>
+				{/if}
+				{#if offlineOpen || query || compact}
+					{#each offlineRows as s (s.id)}<SessionRow {s} pinned={false} onpin={() => togglePin(s.id)} {compact} />{/each}
+				{/if}
+			</div>
+		{/if}
 		{#if hidden && !compact && !query}
 			<!-- What the view options leave out: say so, so nothing seems lost. -->
 			<p class="flex items-center justify-between gap-2 px-2.5 text-[0.6875rem] text-muted-foreground">
