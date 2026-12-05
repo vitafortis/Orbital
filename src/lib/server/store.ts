@@ -237,6 +237,8 @@ function migrate(h: DatabaseSync) {
 	if (!cols.has('shared')) h.exec(`ALTER TABLE sessions ADD COLUMN shared INTEGER NOT NULL DEFAULT 0; UPDATE sessions SET shared = 1 WHERE owner_id IS NULL OR owner_id = 'open';`);
 	add('watchable', 'INTEGER NOT NULL DEFAULT 0');
 	add('archived_at', 'TEXT');
+	// The folder it works in, when not its repo's name (Settings → General → Work folder).
+	add('work_folder', 'TEXT');
 	// A session's (and a rule's) own expiry; null: the defaults.
 	add('idle_stop_hours', 'REAL');
 	add('delete_stopped_days', 'REAL');
@@ -336,6 +338,7 @@ export function defaultSettings(): Settings {
 		defaultModel: '',
 		defaultPermissionMode: 'default',
 		defaultRemoteControl: true,
+		workFolder: 'Orbital',
 		extraEnv: '',
 		publicUrl: '',
 		githubClientId: config.githubClientId ?? ''
@@ -794,6 +797,7 @@ function toSession(r: Row): Session {
 		shared: !!r.shared,
 		watchable: !!r.watchable,
 		archivedAt: (r.archived_at as string) ?? null,
+		workFolder: (r.work_folder as string) ?? null,
 		repoUrl: r.repo_url as string,
 		repoFullName: (r.repo_full_name as string) ?? null,
 		repoDir: r.repo_dir as string,
@@ -849,15 +853,15 @@ export function containerNamesInUse(): Set<string> {
 
 export function createSession(
 	id: string,
-	input: Omit<SessionInput, 'prompt'> & { repoDir: string; containerName: string; linear?: LinearRef | null; ownerId?: string | null; shared?: boolean }
+	input: Omit<SessionInput, 'prompt'> & { repoDir: string; containerName: string; linear?: LinearRef | null; ownerId?: string | null; shared?: boolean; workFolder?: string | null }
 ): Session {
 	db()
 		.prepare(
 			`INSERT INTO sessions (id, name, repo_url, repo_full_name, repo_dir, base_branch, new_branch, claude_account_id,
 				github_account_id, model, permission_mode, remote_control, status, created_at,
 				container_name, kind, skill, checkout_pr, linear_issue_id, linear_identifier, linear_url, aws_profiles, owner_id, shared,
-				idle_stop_hours, delete_stopped_days)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				idle_stop_hours, delete_stopped_days, work_folder)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stopped', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 		)
 		.run(
 			id,
@@ -885,7 +889,8 @@ export function createSession(
 			// Automations' sessions (no owner), and those started with sign-in off, are shared.
 			input.shared || !input.ownerId || input.ownerId === 'open' ? 1 : 0,
 			input.idleStopHours ?? null,
-			input.deleteStoppedDays ?? null
+			input.deleteStoppedDays ?? null,
+			input.workFolder ?? null
 		);
 	return getSession(id)!;
 }

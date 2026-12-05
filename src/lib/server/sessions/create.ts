@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { accountForSession, githubAccountForSession } from '../owned.ts';
 import { getPull } from '../github.ts';
-import { createSession, getAccount, getGithubAccount } from '../store.ts';
+import { createSession, getAccount, getGithubAccount, getSettings } from '../store.ts';
 import { fitPermissionMode } from '#lib/providers.ts';
 import { pokeLive } from './live.ts';
 import { allocateContainerName, startSession } from './runtime.ts';
@@ -32,7 +32,9 @@ export async function launchNewSession(
 		} catch {}
 	}
 	const containerName = await allocateContainerName(rest.repoDir);
-	const session = createSession(randomUUID(), { ...rest, containerName, linear: extra.linear ?? null, ownerId: extra.ownerId ?? null, shared: extra.shared });
+	// Claude sessions work in the folder Settings names, so the Claude app groups them under it.
+	const workFolder = account?.agent === 'claude' ? getSettings().workFolder || null : null;
+	const session = createSession(randomUUID(), { ...rest, containerName, linear: extra.linear ?? null, ownerId: extra.ownerId ?? null, shared: extra.shared, workFolder });
 	void startSession(session.id, { mode: 'new', prompt })
 		.catch(() => {})
 		.finally(pokeLive);

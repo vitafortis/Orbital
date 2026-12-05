@@ -238,6 +238,16 @@
 					<Switch bind:checked={form.defaultRemoteControl} label="Remote Control by default" />
 				</div>
 				<div class="sm:col-span-2">
+					<label class="label" for="wf">Work folder</label>
+					<div class="flex items-center gap-2">
+						<span class="font-mono text-[0.8125rem] text-muted-foreground">/workspace/</span>
+						<input id="wf" class="input max-w-56 font-mono" placeholder="the repo's name" bind:value={form.workFolder} />
+					</div>
+					<p class="mt-1 text-xs text-muted-foreground">
+						Where new Claude sessions work. The Claude app and claude.ai group Remote Control sessions by this folder's name, so one name (<span class="font-mono">Orbital</span>) keeps them together; each is still titled by its session name. Empty: a folder per repo, as before. Sessions you already have keep theirs.
+					</p>
+				</div>
+				<div class="sm:col-span-2">
 					<label class="label" for="pub">Public URL</label>
 					<input id="pub" class="input font-mono text-xs" placeholder="Where you open Orbital, e.g. https://cc.home.arpa" bind:value={form.publicUrl} />
 					<p class="mt-1.5 text-xs text-muted-foreground">Used for links in Linear comments and the SSO callback. Empty: the address you last opened Orbital at.</p>
