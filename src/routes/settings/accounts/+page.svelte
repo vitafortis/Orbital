@@ -319,22 +319,32 @@
 
 	// ── Profiles ────────────────────────────────────────────────────────
 
-	const accountById = $derived(new Map(data.accounts.map((a) => [a.id, a])));
+	const accountById = $derived(new Map([...data.pickAccounts, ...data.accounts].map((a) => [a.id, a])));
+	const githubById = $derived(new Map([...data.pickGithub, ...data.githubAccounts].map((a) => [a.id, a])));
+	// The organization's profiles (admins), and your own rules: checked first, for your sessions only.
+	const orgProfiles = $derived(data.profiles.filter((p) => !p.ownerId));
+	const myProfiles = $derived(data.profiles.filter((p) => p.ownerId));
 
 	let profileOpen = $state(false);
 	let profileEditing = $state<Profile | null>(null);
-	let pf = $state({ name: '', accountId: '', model: '', permissionMode: 'default' as PermissionMode, repos: '', awsProfileIds: [] as string[] });
+	let pf = $state({ name: '', accountId: '', model: '', permissionMode: 'default' as PermissionMode, repos: '', awsProfileIds: [] as string[], githubAccountId: '' });
+	/** Editing one of your own rules (it can use your own accounts), not an organization profile. */
+	let pfPersonal = $state(false);
+	const pfAccounts = $derived(pfPersonal ? data.pickAccounts : orgAccounts);
+	const pfGithub = $derived(pfPersonal ? data.pickGithub : orgGithub);
 	let profileError = $state('');
 	let tryRepo = $state('');
 	const pfAgent = $derived(accountById.get(pf.accountId)?.agent ?? 'claude');
 	const pfModes = $derived(PERMISSION_MODES.filter((m) => AGENT_PERMISSION_MODES[pfAgent].includes(m.value)));
-	const tried = $derived(tryRepo.trim() ? matchProfile(data.profiles, tryRepo.trim()) : undefined);
+	const tried = $derived(tryRepo.trim() ? matchProfile(orgProfiles, tryRepo.trim()) : undefined);
 
-	function openProfile(p?: Profile) {
+	function openProfile(p?: Profile, own = false) {
 		profileEditing = p ?? null;
+		pfPersonal = p ? !!p.ownerId : own;
+		const first = (pfPersonal ? (myAccounts[0] ?? data.pickAccounts[0]) : orgAccounts[0])?.id ?? '';
 		pf = p
-			? { name: p.name, accountId: p.accountId, model: p.model ?? '', permissionMode: p.permissionMode, repos: p.repos.join('\n'), awsProfileIds: p.awsProfileIds.filter((id) => data.awsProfiles.some((a) => a.id === id)) }
-			: { name: '', accountId: orgAccounts[0]?.id ?? '', model: '', permissionMode: 'default', repos: '', awsProfileIds: [] };
+			? { name: p.name, accountId: p.accountId, model: p.model ?? '', permissionMode: p.permissionMode, repos: p.repos.join('\n'), awsProfileIds: p.awsProfileIds.filter((id) => data.awsProfiles.some((a) => a.id === id)), githubAccountId: p.githubAccountId ?? '' }
+			: { name: '', accountId: first, model: '', permissionMode: 'default', repos: '', awsProfileIds: [], githubAccountId: '' };
 		profileError = '';
 		profileOpen = true;
 	}
@@ -343,7 +353,7 @@
 		e.preventDefault();
 		saving = true;
 		profileError = '';
-		const payload = { ...pf, model: pf.model || null, permissionMode: fitPermissionMode(pfAgent, pf.permissionMode) };
+		const payload = { ...pf, model: pf.model || null, permissionMode: fitPermissionMode(pfAgent, pf.permissionMode), githubAccountId: pf.githubAccountId || null, personal: pfPersonal };
 		try {
 			if (profileEditing) await api.put(`/api/profiles/${profileEditing.id}`, payload);
 			else await api.post('/api/profiles', payload);
@@ -355,8 +365,8 @@
 		saving = false;
 	}
 
-	async function moveProfile(i: number, by: number) {
-		const ids = data.profiles.map((p) => p.id);
+	async function moveProfile(list: Profile[], i: number, by: number) {
+		const ids = list.map((p) => p.id);
 		const j = i + by;
 		if (j < 0 || j >= ids.length) return;
 		[ids[i], ids[j]] = [ids[j], ids[i]];
@@ -639,6 +649,35 @@
 	</div>
 {/snippet}
 
+{#snippet profileRow(p: Profile, list: Profile[], i: number)}
+	{@const acct = accountById.get(p.accountId)}
+	{@const gh = p.githubAccountId ? githubById.get(p.githubAccountId) : undefined}
+	<div class="flex flex-wrap items-center gap-3 px-4 py-3">
+		<div class="flex flex-col">
+			<button class="btn btn-ghost btn-icon h-4 w-6 disabled:opacity-20" title="Match earlier" disabled={i === 0} onclick={() => moveProfile(list, i, -1)}><ChevronUp /></button>
+			<button class="btn btn-ghost btn-icon h-4 w-6 disabled:opacity-20" title="Match later" disabled={i === list.length - 1} onclick={() => moveProfile(list, i, 1)}><ChevronDown /></button>
+		</div>
+		<div class="min-w-0 flex-1 basis-52">
+			<p class="flex flex-wrap items-center gap-2 text-[0.8125rem] font-medium">
+				{p.name}
+				{#if acct}<AgentBadge agent={acct.agent} />{/if}
+			</p>
+			<p class="truncate text-xs text-muted-foreground">
+				{acct?.name ?? 'Missing account'} · {p.model ? modelLabel(p.model) : 'default model'} · {PERMISSION_MODES.find((m) => m.value === p.permissionMode)?.label}
+				{#if p.githubAccountId} · GitHub: {gh ? githubLabel(gh) : 'a connection that’s gone'}{/if}
+				{#each data.awsProfiles.filter((a) => p.awsProfileIds.includes(a.id)) as a (a.id)} · <span class="font-mono">{a.name}</span>{/each}
+			</p>
+			<p class="mt-1 flex flex-wrap gap-1">
+				{#each p.repos as r (r)}<span class="badge font-mono">{r}</span>{:else}<span class="text-xs text-muted-foreground">No repos: only used when picked</span>{/each}
+			</p>
+		</div>
+		<div class="ml-auto flex items-center gap-1">
+			<button class="btn btn-ghost btn-icon btn-sm" title="Edit" onclick={() => openProfile(p)}><Pencil /></button>
+			<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Delete" onclick={() => removeProfile(p)}><Trash2 /></button>
+		</div>
+	</div>
+{/snippet}
+
 {#snippet statusBadge(a: ModelAccount)}
 	{@const signIn = ACCOUNT_KINDS[a.kind].signIn}
 	{#if a.status === 'signed_in'}
@@ -697,6 +736,23 @@
 				</div>
 				<MyNotion connection={data.myNotion} />
 			</div>
+			<!-- Your rules: which of your accounts and GitHub connections go with which repos. -->
+			<div class="max-w-4xl 2xl:max-w-none">
+				<div class="mb-2 flex items-end justify-between gap-3">
+					<div>
+						<h3 class="text-[0.8125rem] font-semibold">Rules</h3>
+						<p class="text-xs text-muted-foreground">Repos to account and GitHub connection, for sessions you start: <span class="font-mono">vitafortis/*</span> → your Claude plan and your vitafortis token. Checked before the organization's profiles.</p>
+					</div>
+					<button class="btn btn-secondary btn-sm" disabled={!data.pickAccounts.length} onclick={() => openProfile(undefined, true)}><Plus />Add a rule</button>
+				</div>
+				<div class="card divide-y divide-border">
+					{#each myProfiles as p, i (p.id)}
+						{@render profileRow(p, myProfiles, i)}
+					{:else}
+						<p class="px-4 py-4 text-xs text-muted-foreground">None yet. New session picks an account and the token that can open the repo, and remembers your last pick per repo in this browser.</p>
+					{/each}
+				</div>
+			</div>
 		</section>
 
 		{#if admin}
@@ -744,37 +800,14 @@
 					<button class="btn btn-secondary btn-sm" disabled={!orgAccounts.length} onclick={() => openProfile()}><Plus />Add profile</button>
 				</div>
 				<div class="card divide-y divide-border">
-					{#each data.profiles as p, i (p.id)}
-						{@const acct = accountById.get(p.accountId)}
-						<div class="flex flex-wrap items-center gap-3 px-4 py-3">
-							<div class="flex flex-col">
-								<button class="btn btn-ghost btn-icon h-4 w-6 disabled:opacity-20" title="Match earlier" disabled={i === 0} onclick={() => moveProfile(i, -1)}><ChevronUp /></button>
-								<button class="btn btn-ghost btn-icon h-4 w-6 disabled:opacity-20" title="Match later" disabled={i === data.profiles.length - 1} onclick={() => moveProfile(i, 1)}><ChevronDown /></button>
-							</div>
-							<div class="min-w-0 flex-1 basis-52">
-								<p class="flex flex-wrap items-center gap-2 text-[0.8125rem] font-medium">
-									{p.name}
-									{#if acct}<AgentBadge agent={acct.agent} />{/if}
-								</p>
-								<p class="truncate text-xs text-muted-foreground">
-									{acct?.name ?? 'Missing account'} · {p.model ? modelLabel(p.model) : 'default model'} · {PERMISSION_MODES.find((m) => m.value === p.permissionMode)?.label}
-									{#each data.awsProfiles.filter((a) => p.awsProfileIds.includes(a.id)) as a (a.id)} · <span class="font-mono">{a.name}</span>{/each}
-								</p>
-								<p class="mt-1 flex flex-wrap gap-1">
-									{#each p.repos as r (r)}<span class="badge font-mono">{r}</span>{:else}<span class="text-xs text-muted-foreground">No repos: only used when picked</span>{/each}
-								</p>
-							</div>
-							<div class="ml-auto flex items-center gap-1">
-								<button class="btn btn-ghost btn-icon btn-sm" title="Edit" onclick={() => openProfile(p)}><Pencil /></button>
-								<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Delete" onclick={() => removeProfile(p)}><Trash2 /></button>
-							</div>
-						</div>
+					{#each orgProfiles as p, i (p.id)}
+						{@render profileRow(p, orgProfiles, i)}
 					{:else}
 						<EmptyState icon={Layers} title="No profiles" body="Every session uses the account you pick for it. A profile picks one by repo: work repos on Bedrock, side projects on Codex.">
 							{#snippet action()}<button class="btn btn-secondary btn-sm" onclick={() => openProfile()}><Plus />Add a profile</button>{/snippet}
 						</EmptyState>
 					{/each}
-					{#if data.profiles.length}
+					{#if orgProfiles.length}
 						<div class="flex flex-wrap items-center gap-2 bg-surface px-4 py-2.5 text-xs">
 							<label for="try" class="text-muted-foreground">Try a repo</label>
 							<input id="try" class="input h-7 max-w-56 font-mono text-xs" placeholder="owner/name" bind:value={tryRepo} />
@@ -960,7 +993,12 @@
 	{/snippet}
 </Dialog>
 
-<Dialog bind:open={profileOpen} title={profileEditing ? `Edit ${profileEditing.name}` : 'Add a profile'} description="Sessions on matching repos start with this account, model and permissions." width="max-w-lg">
+<Dialog
+	bind:open={profileOpen}
+	title={profileEditing ? `Edit ${profileEditing.name}` : pfPersonal ? 'Add a rule' : 'Add a profile'}
+	description={pfPersonal ? 'Sessions you start on matching repos use this account and GitHub connection. Checked before the organization’s profiles; only you see it.' : 'Sessions on matching repos start with this account, model, permissions and GitHub connection.'}
+	width="max-w-lg"
+>
 	<form id="profile" class="space-y-3" onsubmit={saveProfile}>
 		<div>
 			<label class="label" for="pname">Name</label>
@@ -974,7 +1012,14 @@
 		<div>
 			<label class="label" for="pacct">Account</label>
 			<select id="pacct" class="input" bind:value={pf.accountId} required>
-				{#each orgAccounts as a (a.id)}<option value={a.id}>{a.name} · {ACCOUNT_KINDS[a.kind].label}</option>{/each}
+				{#each pfAccounts as a (a.id)}<option value={a.id}>{a.name} · {ACCOUNT_KINDS[a.kind].label}{a.ownerId ? ' · yours' : pfPersonal ? ' · organization' : ''}</option>{/each}
+			</select>
+		</div>
+		<div>
+			<label class="label flex items-center gap-1.5" for="pgh"><BrandIcon brand="github" class="size-3.5" />GitHub connection</label>
+			<select id="pgh" class="input" bind:value={pf.githubAccountId}>
+				<option value="">Pick automatically (the one that can open the repo)</option>
+				{#each pfGithub as a (a.id)}<option value={a.id}>{githubLabel(a)}{a.ownerId ? ' · yours' : pfPersonal ? ' · organization' : ''}</option>{/each}
 			</select>
 		</div>
 		<div class="grid grid-cols-2 gap-3">
@@ -1000,7 +1045,7 @@
 	</form>
 	{#snippet footer()}
 		<button class="btn btn-ghost" onclick={() => (profileOpen = false)}>Cancel</button>
-		<button class="btn btn-primary" form="profile" disabled={saving}>{#if saving}<LoaderCircle class="animate-spin" />{/if}{profileEditing ? 'Save' : 'Add profile'}</button>
+		<button class="btn btn-primary" form="profile" disabled={saving}>{#if saving}<LoaderCircle class="animate-spin" />{/if}{profileEditing ? 'Save' : pfPersonal ? 'Add rule' : 'Add profile'}</button>
 	{/snippet}
 </Dialog>
 

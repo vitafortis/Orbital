@@ -13,7 +13,7 @@ export const load: PageServerLoad = ({ locals }) => {
 		defaultPrompt: DEFAULT_PROMPT,
 		// Automations run as nobody in particular: the organization's accounts only.
 		accounts: listAccounts().filter((a) => !a.ownerId),
-		profiles: listProfiles(),
+		profiles: listProfiles().filter((p) => !p.ownerId),
 		githubAccounts: listGithubAccounts().filter((a) => !a.ownerId),
 		// What empty means in a rule's expiry fields.
 		expiryDefaults: { autoIdleStopHours: settings.autoIdleStopHours, autoDeleteStoppedDays: settings.autoDeleteStoppedDays },

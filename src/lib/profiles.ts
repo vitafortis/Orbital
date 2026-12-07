@@ -22,9 +22,10 @@ export function repoMatches(pattern: string, repo: string): boolean {
 	return re.test(repo.trim());
 }
 
-export function matchProfile<P extends Pick<Profile, 'repos' | 'position'>>(profiles: P[], repo: string | null | undefined): P | null {
+/** The first matching profile: someone's own rules before the organization's, each in their order. */
+export function matchProfile<P extends Pick<Profile, 'repos' | 'position'> & { ownerId?: string | null }>(profiles: P[], repo: string | null | undefined): P | null {
 	if (!repo) return null;
-	const ordered = [...profiles].sort((a, b) => a.position - b.position);
+	const ordered = [...profiles].sort((a, b) => Number(!a.ownerId) - Number(!b.ownerId) || a.position - b.position);
 	return ordered.find((p) => p.repos.some((pat) => pat.trim() && repoMatches(pat, repo))) ?? null;
 }
 

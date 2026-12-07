@@ -13,6 +13,8 @@ export function parseRuleInput(b: Record<string, unknown>): LinearRuleInput {
 	requireOrgAccount(getAccount(accountId));
 	let profileId = str(b, 'profileId');
 	if (profileId && profileId !== 'auto' && !getProfile(profileId)) throw new BadRequest('That profile no longer exists');
+	// Automations run as nobody in particular: the organization's profiles only.
+	if (profileId && profileId !== 'auto' && getProfile(profileId)?.ownerId) throw new BadRequest("That's someone's own rule: automations use the organization's profiles");
 	profileId ||= null;
 	const githubAccountId = str(b, 'githubAccountId');
 	if (githubAccountId && !getGithubAccount(githubAccountId)) throw new BadRequest('That GitHub account no longer exists');

@@ -49,7 +49,7 @@ export const canStartSessions = (who: Who) => who?.role === 'admin' || who?.role
 export const usableBy = (userId: string | null | undefined, x: { ownerId: string | null }) => !x.ownerId || (!!userId && x.ownerId === userId);
 
 /** What an id in an API path is, for whose it is. */
-export type Owned = 'session' | 'model-account' | 'github-account';
+export type Owned = 'session' | 'model-account' | 'github-account' | 'profile';
 
 /** Changes anyone signed in may make to their own things. */
 const OWN = [/^\/api\/auth\//, /^\/api\/account$/, /^\/api\/access-request$/];
@@ -61,13 +61,17 @@ const MEMBER = [
 	// Their own model sign-ins and GitHub connections (the endpoints make them theirs).
 	/^\/api\/model-accounts$/,
 	/^\/api\/github-accounts$/,
-	/^\/api\/github\/device(\/poll)?$/
+	/^\/api\/github\/device(\/poll)?$/,
+	// Their own rules (profiles): the endpoints make them theirs, and keep the order to their own.
+	/^\/api\/profiles(\/order)?$/
 ];
 const OWNED: [RegExp, Owned][] = [
 	[/^\/api\/sessions\/([^/]+)(?:\/|$)/, 'session'],
 	[/^\/api\/model-accounts\/([^/]+)(?:\/|$)/, 'model-account'],
 	// …/apps adds GitHub Apps: not a connection's id.
-	[/^\/api\/github-accounts\/(?!apps(?:\/|$))([^/]+)(?:\/|$)/, 'github-account']
+	[/^\/api\/github-accounts\/(?!apps(?:\/|$))([^/]+)(?:\/|$)/, 'github-account'],
+	// …/order sets the matching order: not a profile's id.
+	[/^\/api\/profiles\/(?!order$)([^/]+)$/, 'profile']
 ];
 
 /** What `ownerOf` knows about a session or account: whose it is, and a session's sharing. */
@@ -99,7 +103,7 @@ export function apiDenied(who: Who, method: string, path: string, ownerOf: (what
 	if (who.role === 'viewer') return 'You have view-only access to Orbital.';
 	if (what && !info) return null; // no such thing: the endpoint says so
 	if (session) return canControl(who, session) ? null : "This isn't your session: you can watch it, but only the person who started it (or an admin) can change it.";
-	if (what) return owner === who.id ? null : "Only an admin can change the organization's accounts.";
+	if (what) return owner === who.id ? null : what === 'profile' ? "Only an admin can change the organization's profiles." : "Only an admin can change the organization's accounts.";
 	if (MEMBER.some((r) => r.test(path))) return null;
 	return 'Only an admin can change this.';
 }

@@ -246,6 +246,9 @@ function migrate(h: DatabaseSync) {
 	if (!ruleCols.has('delete_stopped_days')) h.exec('ALTER TABLE linear_rules ADD COLUMN delete_stopped_days REAL');
 	const profileCols = new Set((h.prepare(`SELECT name FROM pragma_table_info('profiles')`).all() as { name: string }[]).map((c) => c.name));
 	if (!profileCols.has('aws_profiles')) h.exec(`ALTER TABLE profiles ADD COLUMN aws_profiles TEXT NOT NULL DEFAULT '[]'`);
+	// A profile's GitHub connection, and whose rule it is (null: the organization's).
+	if (!profileCols.has('github_account_id')) h.exec('ALTER TABLE profiles ADD COLUMN github_account_id TEXT');
+	if (!profileCols.has('owner_id')) h.exec('ALTER TABLE profiles ADD COLUMN owner_id TEXT');
 	h.exec(`
 		CREATE TABLE IF NOT EXISTS aws_logins (
 			id TEXT PRIMARY KEY,
@@ -1110,6 +1113,8 @@ function toProfile(r: Row): Profile {
 		permissionMode: r.permission_mode as PermissionMode,
 		repos: JSON.parse((r.repos as string) || '[]'),
 		awsProfileIds: JSON.parse((r.aws_profiles as string) || '[]'),
+		githubAccountId: (r.github_account_id as string) ?? null,
+		ownerId: (r.owner_id as string) ?? null,
 		position: r.position as number
 	};
 }
@@ -1127,17 +1132,18 @@ export function getProfile(id: string): Profile | undefined {
 
 export function createProfile(input: ProfileInput): Profile {
 	const id = randomUUID();
-	const position = ((db().prepare('SELECT MAX(position) AS p FROM profiles').get() as { p: number | null }).p ?? -1) + 1;
+	// Last in its own list: the organization's, or its owner's.
+	const position = ((db().prepare('SELECT MAX(position) AS p FROM profiles WHERE owner_id IS ?').get(input.ownerId ?? null) as { p: number | null }).p ?? -1) + 1;
 	db()
-		.prepare('INSERT INTO profiles (id, name, account_id, model, permission_mode, repos, aws_profiles, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-		.run(id, input.name, input.accountId, input.model, input.permissionMode, JSON.stringify(input.repos), JSON.stringify(input.awsProfileIds ?? []), position, now());
+		.prepare('INSERT INTO profiles (id, name, account_id, model, permission_mode, repos, aws_profiles, github_account_id, owner_id, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+		.run(id, input.name, input.accountId, input.model, input.permissionMode, JSON.stringify(input.repos), JSON.stringify(input.awsProfileIds ?? []), input.githubAccountId ?? null, input.ownerId ?? null, position, now());
 	return getProfile(id)!;
 }
 
 export function updateProfile(id: string, input: ProfileInput) {
 	db()
-		.prepare('UPDATE profiles SET name = ?, account_id = ?, model = ?, permission_mode = ?, repos = ?, aws_profiles = ? WHERE id = ?')
-		.run(input.name, input.accountId, input.model, input.permissionMode, JSON.stringify(input.repos), JSON.stringify(input.awsProfileIds ?? []), id);
+		.prepare('UPDATE profiles SET name = ?, account_id = ?, model = ?, permission_mode = ?, repos = ?, aws_profiles = ?, github_account_id = ? WHERE id = ?')
+		.run(input.name, input.accountId, input.model, input.permissionMode, JSON.stringify(input.repos), JSON.stringify(input.awsProfileIds ?? []), input.githubAccountId ?? null, id);
 }
 
 /** Profiles are matched in this order: the first whose patterns match a repo wins. */

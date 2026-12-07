@@ -170,7 +170,7 @@ async function spawn(rule: LinearRule, issue: LinearIssue) {
 	if (!repo) throw new Error(`"${rule.repo}" isn't a repository`);
 	const branch = isValidBranch(issue.branchName) ? issue.branchName : `claude/${issue.identifier.toLowerCase()}`;
 	// A profile (chosen, or the one matching the repo) stands in for the rule's own choices.
-	const profile = rule.profileId === 'auto' ? matchProfile(listProfiles(), repo.fullName ?? repo.url) : rule.profileId ? getProfile(rule.profileId) : null;
+	const profile = rule.profileId === 'auto' ? matchProfile(listProfiles().filter((p) => !p.ownerId), repo.fullName ?? repo.url) : rule.profileId ? getProfile(rule.profileId) : null;
 	const accountId = profile && getAccount(profile.accountId) ? profile.accountId : rule.accountId;
 	const session = await launchNewSession(
 		{
@@ -184,7 +184,7 @@ async function spawn(rule: LinearRule, issue: LinearIssue) {
 			baseBranch: rule.baseBranch,
 			newBranch: branch,
 			accountId,
-			githubAccountId: rule.githubAccountId,
+			githubAccountId: profile?.githubAccountId ?? rule.githubAccountId,
 			awsProfileIds: profile?.awsProfileIds ?? [],
 			model: profile ? profile.model : rule.model,
 			permissionMode: profile?.permissionMode ?? rule.permissionMode,

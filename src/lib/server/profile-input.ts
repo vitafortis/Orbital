@@ -1,16 +1,27 @@
 import { BadRequest, str } from './http.ts';
-import { requireOrgAccount } from './owned.ts';
-import { getAccount, type ProfileInput } from './store.ts';
+import { accountForSession, githubAccountForSession, requireOrgAccount } from './owned.ts';
+import { getAccount, getGithubAccount, type ProfileInput } from './store.ts';
 import { parseAwsProfileIds, parseModel, parsePermissionMode } from './sessions/input.ts';
 import { parsePatterns } from '#lib/profiles.ts';
 import { fitPermissionMode } from '#lib/providers.ts';
 
-export function parseProfileInput(b: Record<string, unknown>): ProfileInput {
+/**
+ * A profile from a form. The organization's (`ownerId` null) use the organization's accounts
+ * and GitHub connections only; someone's own may also use theirs.
+ */
+export function parseProfileInput(b: Record<string, unknown>, ownerId: string | null): ProfileInput {
 	const name = str(b, 'name', { required: true, max: 80 })!;
 	const accountId = str(b, 'accountId', { required: true })!;
 	const account = getAccount(accountId);
-	requireOrgAccount(account);
 	if (!account) throw new BadRequest('Pick a model account');
+	if (ownerId) accountForSession(accountId, ownerId);
+	else requireOrgAccount(account);
+	const githubAccountId = str(b, 'githubAccountId') || null;
+	if (githubAccountId) {
+		if (!getGithubAccount(githubAccountId)) throw new BadRequest('That GitHub connection no longer exists');
+		if (ownerId) githubAccountForSession(githubAccountId, ownerId);
+		else requireOrgAccount(getGithubAccount(githubAccountId), 'GitHub connection');
+	}
 	const raw = Array.isArray(b.repos) ? b.repos.filter((r) => typeof r === 'string').join('\n') : typeof b.repos === 'string' ? b.repos : '';
 	const repos = parsePatterns(raw);
 	if (repos.length > 100) throw new BadRequest('Keep it under 100 patterns');
@@ -21,6 +32,8 @@ export function parseProfileInput(b: Record<string, unknown>): ProfileInput {
 		model: parseModel(b.model),
 		permissionMode: fitPermissionMode(account.agent, parsePermissionMode(b.permissionMode)),
 		repos,
-		awsProfileIds: parseAwsProfileIds(b.awsProfileIds)
+		awsProfileIds: parseAwsProfileIds(b.awsProfileIds),
+		githubAccountId,
+		ownerId
 	};
 }
