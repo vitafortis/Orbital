@@ -200,3 +200,14 @@ test("a shared session never acts as someone's own GitHub sign-in", async () => 
 	assert.ok(systemPromptFor({ githubAccountId: own.id, shared: true })?.includes(SHARED_NO_GITHUB), 'the agent is told not to ask for anyone’s own');
 	assert.ok(!systemPromptFor({ githubAccountId: org.id, shared: true })?.includes(SHARED_NO_GITHUB));
 });
+
+test('your pins and sidebar view are kept with you, cleaned of anything odd', async () => {
+	const { getPrefs, savePrefs } = await import('#lib/server/prefs.ts');
+	const id = '11111111-2222-4333-8444-555555555555';
+	assert.deepEqual(getPrefs('u-new'), { pins: [], sidebar: null, adopted: false });
+	const p = savePrefs('u-new', { pins: [id, id, 'not an id!', '../x', 4], sidebar: { show: 'online', who: 'nonsense', sort: 'name' }, adopted: true });
+	assert.deepEqual(p, { pins: [id], sidebar: { show: 'online', who: 'everyone', sort: 'name' }, adopted: true });
+	assert.deepEqual(getPrefs('u-new').pins, [id], 'kept');
+	assert.deepEqual(getPrefs('u-other').pins, [], 'per person');
+	assert.equal(deny(viewer, 'PUT', '/api/me/prefs'), null, 'viewers pin too');
+});

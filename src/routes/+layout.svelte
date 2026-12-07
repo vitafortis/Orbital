@@ -3,7 +3,7 @@
 	import { repoLabel } from '#lib/launch.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		ChevronRight,
 		ListChecks,
@@ -27,7 +27,7 @@
 	import NeedsYou from '#lib/components/NeedsYou.svelte';
 	import SessionRow from '#lib/components/SessionRow.svelte';
 	import { api } from '#lib/client/api.ts';
-	import { connectLive, loadPins, pins, provideSessions, session, sessions, setTheme, theme, togglePin } from '#lib/client/state.svelte.ts';
+	import { connectLive, pins, provideSessions, savePrefs, seedPins, session, sessions, setTheme, theme, togglePin } from '#lib/client/state.svelte.ts';
 	import { displayState, sortByRecency } from '#lib/session-state.ts';
 	import { canStartSessions } from '#lib/access.ts';
 	import type { LayoutProps } from './$types';
@@ -69,24 +69,34 @@
 	// What sessions are waiting on a person for, across all of them.
 	const openTodos = $derived(Object.values(shown.live).reduce((n, l) => n + (l.todos?.length ?? 0), 0));
 
-	// Pinned sessions stay on top of the sidebar, in this browser (shared with the session page).
+	// Pinned sessions stay on top of the sidebar (shared with the session page), and the view
+	// options say what it lists: both kept with your user, the same in every browser.
 	const pinned = $derived(pins.ids);
-	// What the list shows and in which order (SidebarOptions), in this browser too.
 	let view = $state<SidebarView>({ ...DEFAULT_VIEW });
 	let viewLoaded = false;
 	$effect(() => {
+		const prefs = untrack(() => data.prefs);
+		seedPins(prefs);
+		// This browser's view from before it was kept with you, if you have none kept yet.
+		let local: Partial<SidebarView> = {};
 		try {
-			loadPins();
-			view = { ...DEFAULT_VIEW, ...JSON.parse(localStorage.getItem('orb.sidebar') ?? '{}') };
+			local = JSON.parse(localStorage.getItem('orb.sidebar') ?? '{}');
 		} catch {}
+		view = { ...DEFAULT_VIEW, ...(prefs?.sidebar ?? local) };
 		viewLoaded = true;
 	});
+	// Saves the view when it changes; at first only if none was kept yet (this browser's, handed over).
+	let savedView: string | null = null;
 	$effect(() => {
-		const v = $state.snapshot(view);
-		if (!viewLoaded) return;
-		try {
-			localStorage.setItem('orb.sidebar', JSON.stringify(v));
-		} catch {}
+		const v = JSON.stringify($state.snapshot(view));
+		if (!viewLoaded || !data.prefs) return;
+		const first = savedView === null;
+		if (v === savedView || (first && untrack(() => data.prefs?.sidebar))) {
+			savedView = v;
+			return;
+		}
+		savedView = v;
+		savePrefs({ sidebar: JSON.parse(v) });
 	});
 	const byName = (a: Session, b: Session) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
 	const ordered = $derived.by(() => {

@@ -1,5 +1,6 @@
 import { getContext, setContext } from 'svelte';
-import type { Session, SessionLive, Viewer } from '#lib/types.ts';
+import { api, errorMessage } from './api.ts';
+import type { Session, SessionLive, UserPrefs, Viewer } from '#lib/types.ts';
 
 type Toast = { id: number; kind: 'info' | 'success' | 'error'; title: string; body?: string };
 
@@ -30,20 +31,36 @@ export function setTheme(value: 'dark' | 'light') {
 /** The signed-in user; set by the root layout. */
 export const session = $state<{ viewer: Viewer | null }>({ viewer: null });
 
-/** Sessions pinned to the top of the sidebar, in this browser: the sidebar and a session's own page share them. */
+/**
+ * Sessions pinned to the top of the sidebar, kept with your user (every browser shows the same):
+ * seeded by the layout, kept current by the live stream, changed here and saved at once.
+ */
 export const pins = $state<{ ids: string[] }>({ ids: [] });
 
-export function loadPins() {
-	try {
-		pins.ids = JSON.parse(localStorage.getItem('orb.pinned') ?? '[]');
-	} catch {}
+/** Saves your sidebar: pins, view options, or that this browser handed over what it kept. */
+export function savePrefs(patch: Record<string, unknown>) {
+	void api.put('/api/me/prefs', patch).catch((err) => toast('error', "Couldn't save your sidebar", errorMessage(err)));
 }
 
 export function togglePin(id: string) {
 	pins.ids = pins.ids.includes(id) ? pins.ids.filter((p) => p !== id) : [...pins.ids, id];
+	savePrefs({ pins: pins.ids });
+}
+
+/**
+ * From the layout: your pins as the server keeps them. The first time, this browser's own
+ * (from before they were kept with you) are added and handed over, so nothing is lost.
+ */
+export function seedPins(prefs: UserPrefs | null) {
+	if (!prefs) return;
+	pins.ids = prefs.pins;
+	if (prefs.adopted) return;
+	let local: string[] = [];
 	try {
-		localStorage.setItem('orb.pinned', JSON.stringify(pins.ids));
+		local = JSON.parse(localStorage.getItem('orb.pinned') ?? '[]');
 	} catch {}
+	pins.ids = [...new Set([...prefs.pins, ...local])];
+	savePrefs({ pins: pins.ids, adopted: true });
 }
 
 type ConfirmRequest = {
@@ -116,8 +133,10 @@ export function connectLive(): () => void {
 	es.onopen = () => (sessions.connected = true);
 	es.onerror = () => (sessions.connected = false);
 	es.addEventListener('live', (e) => {
-		const d = JSON.parse((e as MessageEvent).data) as { sessions: Session[]; live: SessionLive[]; owners: Record<string, string> };
+		const d = JSON.parse((e as MessageEvent).data) as { sessions: Session[]; live: SessionLive[]; owners: Record<string, string>; pins: string[] | null };
 		sessions.list = d.sessions;
+		// Pinned or unpinned in another browser.
+		if (d.pins && d.pins.join() !== pins.ids.join()) pins.ids = d.pins;
 		sessions.owners = d.owners;
 		sessions.live = Object.fromEntries(d.live.map((l) => [l.id, l]));
 		sessions.connected = true;

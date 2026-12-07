@@ -571,6 +571,14 @@ export interface User {
 	lastLoginAt: string | null;
 }
 
+/** A person's sidebar, kept with their user: pinned sessions and the view options (see SidebarOptions). */
+export interface UserPrefs {
+	pins: string[];
+	sidebar: { show: 'all' | 'online'; who: 'everyone' | 'people' | 'mine'; sort: 'recent' | 'name' } | null;
+	/** This person's browser has uploaded the pins and view it kept before these were kept here. */
+	adopted: boolean;
+}
+
 /** Someone asking the admins for more access. */
 export interface AccessRequest {
 	id: string;

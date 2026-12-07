@@ -4,6 +4,7 @@ import { liveSnapshot } from '#lib/server/sessions/live.ts';
 import { listAccessRequests } from '#lib/server/store.ts';
 import { liveFor, ownerNames, sessionsFor } from '#lib/server/visibility.ts';
 import { othersSessions } from '#lib/server/auth-config.ts';
+import { getPrefs } from '#lib/server/prefs.ts';
 import type { Viewer } from '#lib/types.ts';
 
 export const load: LayoutServerLoad = ({ locals }) => {
@@ -22,6 +23,8 @@ export const load: LayoutServerLoad = ({ locals }) => {
 		live: signedIn ? liveFor(user, liveSnapshot()) : [],
 		// Who started each session, by name; and what Sign-in & users lets people see of others'.
 		owners: ownerNames(sessions),
-		othersSessions: othersSessions()
+		othersSessions: othersSessions(),
+		// Your pins and sidebar view, the same in every browser.
+		prefs: user ? getPrefs(user.id) : null
 	};
 };
