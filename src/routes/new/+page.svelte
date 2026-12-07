@@ -162,10 +162,13 @@
 				(r) => {
 					access = { repo: full, tokens: r.tokens, error: '' };
 					const ok = r.tokens.filter((x) => x.ok);
+					// The repo's rule (profile) names one: that, if it can open the repo. Else your last
+					// pick for this repo, else the stricter one.
+					const ruled = untrack(() => profile?.githubAccountId);
 					const kept = untrack(() => recall().repos?.[full]?.token);
-					const mine = ok.find((x) => x.accountId === kept);
-					githubAccountId = (mine ?? ok[0])?.accountId ?? '';
-					tokenPicked = !!mine && mine !== ok[0];
+					const pick = ok.find((x) => x.accountId === ruled) ?? ok.find((x) => x.accountId === kept);
+					githubAccountId = (pick ?? ok[0])?.accountId ?? '';
+					tokenPicked = !!pick && pick !== ok[0];
 				},
 				(err) => {
 					if (!ctrl.signal.aborted) access = { repo: full, tokens: [], error: errorMessage(err) };
@@ -206,6 +209,11 @@
 		appliedProfile = p?.id ?? null;
 		// AWS access comes only from the repo's profile, or by hand: a different repo starts with none.
 		awsProfileIds = (p?.awsProfileIds ?? []).filter((id) => data.awsProfiles.some((a) => a.id === id));
+		// Its GitHub connection, once GitHub has said it can open the repo.
+		if (p?.githubAccountId && untrack(() => usable).some((t) => t.accountId === p.githubAccountId)) {
+			githubAccountId = p.githubAccountId;
+			tokenPicked = true;
+		}
 		if (!p || !data.accounts.some((a) => a.id === p.accountId)) return;
 		accountId = p.accountId;
 		model = p.model ?? '';
@@ -588,10 +596,13 @@
 								<button type="button" class="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-left text-muted-foreground" aria-expanded={showTokens} onclick={() => (showTokens = !showTokens)}>
 									<BrandIcon brand="github" class="size-3.5 shrink-0" />
 									<span>Using <span class="font-medium text-foreground">{github ? githubLabel(github) : 'a token'}</span></span>
-									<span>· {usable.length === 1 ? 'the only token that can open it' : tokenPicked ? 'picked by you' : `stricter of ${usable.length} that can open it`}</span>
+									<span>· {profile?.githubAccountId && profile.githubAccountId === githubAccountId ? `from ${profile.ownerId ? 'your rule' : 'the profile'} ${profile.name}` : usable.length === 1 ? 'the only token that can open it' : tokenPicked ? 'picked by you' : `stricter of ${usable.length} that can open it`}</span>
 									{#if usable.length > 1 || access.tokens.length > 1}<span class="inline-flex items-center text-primary">{showTokens ? 'Hide' : usable.length > 1 ? 'Change' : 'Details'}<ChevronDown class="size-3.5 transition-transform {showTokens ? 'rotate-180' : ''}" /></span>{/if}
 								</button>
 								{#if !showTokens && using}<p class="mt-0.5 pl-5 text-[0.6875rem] text-muted-foreground/80">{facts(using).join(' · ')}</p>{/if}
+								{#if profile?.githubAccountId && !usable.some((t) => t.accountId === profile.githubAccountId)}
+									<p class="mt-0.5 pl-5 text-[0.6875rem] text-warning">{profile.name}'s GitHub connection, {ghAccount(profile.githubAccountId) ? githubLabel(ghAccount(profile.githubAccountId)!) : 'one that’s gone'}, can't open this repo, so another is used.</p>
+								{/if}
 								{#if github && githubAccess(github) === 'read'}
 									<p class="mt-1 pl-5 text-xs text-warning">This connection can only read: the session can clone and review pull requests, but not push, open PRs or comment. {agentName} is told so.</p>
 								{:else if github && githubAccess(github) === 'review'}
@@ -769,8 +780,8 @@
 						<Layers class="size-4 shrink-0 text-primary" />
 						<label for="profile" class="font-medium">Profile</label>
 						<select id="profile" class="input h-8 w-auto min-w-48 text-xs" bind:value={profileChoice}>
-							<option value="auto">Match the repo{matched ? `: ${matched.name}` : ''}</option>
-							{#each data.profiles as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+							<option value="auto">Match the repo{matched ? `: ${matched.name}${matched.ownerId ? ' (your rule)' : ''}` : ''}</option>
+							{#each data.profiles as p (p.id)}<option value={p.id}>{p.name}{p.ownerId ? ' · yours' : ''}</option>{/each}
 							<option value="none">None</option>
 						</select>
 						<span class="text-xs text-muted-foreground">

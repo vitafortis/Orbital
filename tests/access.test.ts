@@ -68,7 +68,7 @@ test('the API: reads for everyone signed in; changes by role', () => {
 	for (const p of ['/api/sessions/theirs/send', '/api/sessions/theirs/stop']) assert.match(deny(member, 'POST', p)!, /isn't your session/, p);
 	assert.match(deny(member, 'DELETE', '/api/sessions/theirs')!, /isn't your session/);
 	assert.equal(deny(member, 'POST', '/api/sessions/nope/stop'), null, 'no such session: the endpoint says so');
-	for (const p of ['/api/github-accounts/apps', '/api/profiles', '/api/linear/rules', '/api/library/skills', '/api/settings']) assert.match(deny(member, 'POST', p)!, /Only an admin/, p);
+	for (const p of ['/api/github-accounts/apps', '/api/linear/rules', '/api/library/skills', '/api/settings']) assert.match(deny(member, 'POST', p)!, /Only an admin/, p);
 	assert.equal(deny(member, 'POST', '/api/notion/connect'), null, 'their own Notion');
 	assert.equal(deny(member, 'POST', '/api/github/repos'), null, 'a new repo for a session');
 	// Admins: everything.
@@ -199,4 +199,24 @@ test("a shared session never acts as someone's own GitHub sign-in", async () => 
 	assert.equal(sessionGithub({ githubAccountId: org.id, shared: true })?.id, org.id);
 	assert.ok(systemPromptFor({ githubAccountId: own.id, shared: true })?.includes(SHARED_NO_GITHUB), 'the agent is told not to ask for anyone’s own');
 	assert.ok(!systemPromptFor({ githubAccountId: org.id, shared: true })?.includes(SHARED_NO_GITHUB));
+});
+
+test("your own rules: matched before the organization's, may use your own accounts, only yours to change", async () => {
+	const { matchProfile } = await import('#lib/profiles.ts');
+	const { parseProfileInput } = await import('#lib/server/profile-input.ts');
+	const org = { repos: ['vitafortis/*'], position: 0, ownerId: null, name: 'org' };
+	const mine = { repos: ['vitafortis/*'], position: 5, ownerId: 'm', name: 'mine' };
+	assert.equal(matchProfile([org, mine], 'vitafortis/orbital')?.name, 'mine', 'your rule first');
+	assert.equal(matchProfile([org, mine], 'acme/api'), null);
+
+	const myPlan = store.createAccount({ name: 'Personal', kind: 'subscription', config: {}, secrets: {}, ownerId: 'm' });
+	const input = { login: 'nathan', name: 'N', avatarUrl: null, kind: 'pat' as const, token: 'ghp_vf', scopes: 'repo', orgs: [], gitName: 'N', gitEmail: 'n@users.noreply.github.com' };
+	const myToken = store.upsertGithubAccount(input, { label: 'vitafortis', ownerId: 'm' });
+	const rule = parseProfileInput({ name: 'vitafortis', repos: 'vitafortis/*', accountId: myPlan.id, githubAccountId: myToken.id }, 'm');
+	assert.deepEqual([rule.ownerId, rule.githubAccountId], ['m', myToken.id]);
+	assert.throws(() => parseProfileInput({ name: 'x', repos: '*', accountId: myPlan.id }, null), /profiles and automations/, "the organization's can't use someone's own");
+	assert.throws(() => parseProfileInput({ name: 'x', repos: '*', accountId: myPlan.id }, 'x'), /someone else's/, "nor can another person's rule");
+
+	assert.equal(deny(member, 'POST', '/api/profiles'), null, 'members add their own rules');
+	assert.equal(deny(member, 'PUT', '/api/profiles/order'), null);
 });

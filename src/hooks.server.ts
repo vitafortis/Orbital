@@ -6,7 +6,7 @@ import { startLinear } from '#lib/server/linear.ts';
 import { startLive } from '#lib/server/sessions/live.ts';
 import { adoptLegacyDirs } from '#lib/server/sessions/storage.ts';
 import { handleUpgrade } from '#lib/server/terminal/upgrade.ts';
-import { getAccount, getGithubAccount, getSession } from '#lib/server/store.ts';
+import { getAccount, getGithubAccount, getProfile, getSession } from '#lib/server/store.ts';
 import { apiDenied } from '#lib/access.ts';
 import { othersSessions } from '#lib/server/auth-config.ts';
 
@@ -86,7 +86,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 			user,
 			method,
 			pathname,
-			(what, id) => (what === 'session' ? getSession(id) : what === 'model-account' ? getAccount(id) : getGithubAccount(id)),
+			(what, id) => (what === 'session' ? getSession(id) : what === 'model-account' ? getAccount(id) : what === 'profile' ? getProfile(id) : getGithubAccount(id)),
 			othersSessions()
 		);
 		if (denied) return json({ message: denied }, { status: 403 });

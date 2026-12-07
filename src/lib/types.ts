@@ -45,6 +45,10 @@ export interface Profile {
 	repos: string[];
 	/** AWS profiles sessions on these repos get. */
 	awsProfileIds: string[];
+	/** The GitHub connection sessions on these repos use; null: the one that can open the repo, picked as usual. */
+	githubAccountId: string | null;
+	/** One person's own rule (only their sessions, checked before the organization's; may use their own accounts). Null: the organization's. */
+	ownerId: string | null;
 	position: number;
 }
 

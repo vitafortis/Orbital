@@ -5,8 +5,10 @@ import { deleteProfile, getProfile, updateProfile } from '#lib/server/store.ts';
 import type { RequestHandler } from './$types';
 
 export const PUT: RequestHandler = handler(async ({ params, request }) => {
-	if (!getProfile(params.id)) throw new NotFound('Profile not found');
-	updateProfile(params.id, parseProfileInput(await body(request)));
+	const p = getProfile(params.id);
+	if (!p) throw new NotFound('Profile not found');
+	// Whose it is doesn't change.
+	updateProfile(params.id, parseProfileInput(await body(request), p.ownerId));
 	return json(getProfile(params.id));
 });
 

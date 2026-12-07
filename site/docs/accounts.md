@@ -61,8 +61,12 @@ A profile maps repos to an account, a model and a permission mode, so you don't 
 - Patterns are `owner/name` with `*` for anything (`acme/*`, `*-infra`, `*`), matched without regard to case.
 - The first matching profile in the list wins. The arrows change the order, and **Try a repo** shows which profile a repo would get.
 - **New session** applies the matching profile as soon as you pick the repo, or the one you choose. The fields stay editable.
-- A profile can also give its repos' sessions [AWS profiles](aws.html).
+- A profile can also give its repos' sessions [AWS profiles](aws.html), and name the **GitHub connection** they use. Without one, New session picks the connection that can open the repo.
 - [Linear rules](automations.html) can use a profile too.
+
+### Your own rules
+
+Under **Settings → Accounts → Yours → Rules**, anyone who starts sessions can add rules for themselves: repos to an account and a GitHub connection, such as `vitafortis/*` → your Claude plan and your *vitafortis* token. A rule can use your own sign-ins as well as the organization's. Your rules apply only to sessions you start, are checked before the organization's profiles, and nobody else sees them. New session says which rule it used, such as *from your rule vitafortis*.
 
 ## Codex and Gemini sessions
 
