@@ -10,7 +10,7 @@
 	import { api, errorMessage } from '#lib/client/api.ts';
 	import { confirmAction, toast } from '#lib/client/state.svelte.ts';
 	import { ago } from '#lib/client/format.ts';
-	import type { LibrarySkill, McpKind, McpServer } from '#lib/types.ts';
+	import type { GatewayIdentity, LibrarySkill, McpKind, McpServer } from '#lib/types.ts';
 	import type { PageProps } from './$types';
 
 	/**
@@ -24,21 +24,27 @@
 	const KINDS: { value: McpKind; label: string }[] = [
 		{ value: 'notion', label: 'Notion' },
 		{ value: 'stdio', label: 'Command' },
-		{ value: 'http', label: 'URL' }
+		{ value: 'http', label: 'URL' },
+		{ value: 'gateway', label: 'Gateway' }
+	];
+	const IDENTITY: { value: GatewayIdentity; label: string; hint: string }[] = [
+		{ value: 'none', label: 'Nobody in particular', hint: 'Every session calls with the shared headers above.' },
+		{ value: 'email', label: 'The session owner’s email', hint: 'Sent in a header the gateway trusts only together with the shared token above. Shared sessions and automations send none.' },
+		{ value: 'personal', label: 'Each person’s own token', hint: 'People add theirs under Accounts → Yours. Without one, their sessions use the shared headers if those carry the same header, else don’t get the gateway.' }
 	];
 
 	// ── the form ──
 	let open = $state(false);
 	let editing = $state<McpServer | null>(null);
-	let f = $state({ kind: 'notion' as McpKind, name: 'notion', token: '', command: '', args: '', env: '', url: '', headers: '', accountIds: [] as string[], enabled: true });
+	let f = $state({ kind: 'notion' as McpKind, name: 'notion', token: '', command: '', args: '', env: '', url: '', headers: '', accountIds: [] as string[], enabled: true, identity: 'none' as GatewayIdentity, identityHeader: '' });
 	let busy = $state(false);
 	let formError = $state('');
 
 	function openForm(s: McpServer | null) {
 		editing = s;
 		f = s
-			? { kind: s.kind, name: s.name, token: '', command: s.command ?? '', args: s.args.join('\n'), env: '', url: s.url ?? '', headers: '', accountIds: [...s.accountIds], enabled: s.enabled }
-			: { kind: 'notion', name: data.servers.some((x) => x.name === 'notion') ? '' : 'notion', token: '', command: '', args: '', env: '', url: '', headers: '', accountIds: [], enabled: true };
+			? { kind: s.kind, name: s.name, token: '', command: s.command ?? '', args: s.args.join('\n'), env: '', url: s.url ?? '', headers: '', accountIds: [...s.accountIds], enabled: s.enabled, identity: s.gateway?.identity ?? 'none', identityHeader: s.gateway?.header ?? '' }
+			: { kind: 'notion', name: data.servers.some((x) => x.name === 'notion') ? '' : 'notion', token: '', command: '', args: '', env: '', url: '', headers: '', accountIds: [], enabled: true, identity: 'none', identityHeader: '' };
 		formError = '';
 		open = true;
 	}
@@ -68,7 +74,8 @@
 				enabled: f.enabled,
 				...(f.kind === 'notion' ? { token: f.token.trim() || undefined } : {}),
 				...(f.kind === 'stdio' ? { command: f.command.trim(), args: f.args.split('\n').map((a) => a.trim()).filter(Boolean), env: parsePairs(f.env, '=') } : {}),
-				...(f.kind === 'http' ? { url: f.url.trim(), headers: parsePairs(f.headers, ':') } : {})
+				...(f.kind === 'http' || f.kind === 'gateway' ? { url: f.url.trim(), headers: parsePairs(f.headers, ':') } : {}),
+				...(f.kind === 'gateway' ? { identity: f.identity, identityHeader: f.identityHeader.trim() || undefined } : {})
 			};
 			if (editing) await api.patch(`/api/library/mcp/${editing.id}`, body);
 			else await api.post('/api/library/mcp', body);
@@ -83,7 +90,7 @@
 
 	async function setEnabled(s: McpServer, enabled: boolean) {
 		try {
-			await api.patch(`/api/library/mcp/${s.id}`, { name: s.name, kind: s.kind, command: s.command, args: s.args, url: s.url, accountIds: s.accountIds, enabled });
+			await api.patch(`/api/library/mcp/${s.id}`, { name: s.name, kind: s.kind, command: s.command, args: s.args, url: s.url, accountIds: s.accountIds, enabled, identity: s.gateway?.identity, identityHeader: s.gateway?.header });
 			await invalidateAll();
 		} catch (err) {
 			toast('error', `Couldn't change ${s.name}`, errorMessage(err));
@@ -180,6 +187,7 @@
 	function what(s: McpServer): string {
 		if (s.kind === 'notion') return s.notion?.bot ? `Integration “${s.notion.bot}”${s.notion.workspace ? ` in ${s.notion.workspace}` : ''}` : 'Notion integration';
 		if (s.kind === 'stdio') return [s.command, ...s.args].join(' ');
+		if (s.kind === 'gateway') return `${s.url ?? ''} · ${s.gateway?.identity === 'email' ? 'as the session owner' : s.gateway?.identity === 'personal' ? 'with each person’s token' : 'as nobody in particular'}`;
 		return s.url ?? '';
 	}
 </script>
@@ -338,15 +346,39 @@
 			</div>
 			<p class="text-xs text-muted-foreground">It runs inside each session's container, so the command must be there (npx and uvx-style launchers fetch the server).</p>
 		{:else}
+			{#if f.kind === 'gateway'}
+				<p class="rounded-lg border border-border bg-surface px-3 py-2.5 text-xs text-muted-foreground">
+					One URL in front of many tools (n8n workflows, Slack, Jira, internal APIs), run by a gateway such as IBM ContextForge or Obot. Give each model account its own below, so, say, Ironclad's sessions and Personal's reach different tools.
+				</p>
+			{/if}
 			<div>
 				<label class="label" for="mcp-url">URL</label>
 				<input id="mcp-url" class="input font-mono text-[0.8125rem]" placeholder="https://mcp.example.com/mcp" bind:value={f.url} required />
 			</div>
 			<div>
 				<label class="label" for="mcp-headers">Headers <span class="font-normal text-muted-foreground/70">(Name: value per line, kept encrypted)</span></label>
-				<textarea id="mcp-headers" class="input min-h-16 font-mono text-[0.8125rem]" placeholder={editing?.secretKeys.length && editing.kind === 'http' ? `Unchanged (${editing.secretKeys.join(', ')}). Type them all to replace` : 'Authorization: Bearer …'} bind:value={f.headers}></textarea>
+				<textarea id="mcp-headers" class="input min-h-16 font-mono text-[0.8125rem]" placeholder={editing?.secretKeys.length && (editing.kind === 'http' || editing.kind === 'gateway') ? `Unchanged (${editing.secretKeys.join(', ')}). Type them all to replace` : 'Authorization: Bearer …'} bind:value={f.headers}></textarea>
 			</div>
-			<p class="text-xs text-muted-foreground">For servers that take a token in a header. Ones that sign in through a browser (OAuth) can't complete it from a container.</p>
+			{#if f.kind === 'gateway'}
+				<fieldset class="space-y-1.5">
+					<legend class="label">Who's calling</legend>
+					{#each IDENTITY as o (o.value)}
+						<label class="flex cursor-pointer gap-2.5 rounded-lg border px-3 py-2 text-[0.8125rem] {f.identity === o.value ? 'border-primary/60 bg-primary-soft' : 'border-border hover:bg-accent/40'}">
+							<input type="radio" name="identity" value={o.value} bind:group={f.identity} class="mt-1" />
+							<span><span class="font-medium">{o.label}</span><span class="mt-0.5 block text-xs text-muted-foreground">{o.hint}</span></span>
+						</label>
+					{/each}
+				</fieldset>
+				{#if f.identity !== 'none'}
+					<div>
+						<label class="label" for="mcp-idh">Header</label>
+						<input id="mcp-idh" class="input font-mono text-[0.8125rem]" placeholder={f.identity === 'email' ? 'X-Orbital-User' : 'Authorization'} bind:value={f.identityHeader} />
+						<p class="mt-1 text-xs text-muted-foreground">{f.identity === 'email' ? 'Where the email goes.' : 'Where each person’s token goes; in Authorization it’s sent as “Bearer <token>”.'}</p>
+					</div>
+				{/if}
+			{:else}
+				<p class="text-xs text-muted-foreground">For servers that take a token in a header. Ones that sign in through a browser (OAuth) can't complete it from a container.</p>
+			{/if}
 		{/if}
 
 		<div>

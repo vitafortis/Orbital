@@ -305,6 +305,15 @@ function migrate(h: DatabaseSync) {
 			enabled INTEGER NOT NULL DEFAULT 1,
 			created_at TEXT NOT NULL
 		);
+
+		-- Each person's own token for a gateway that asks for one, encrypted.
+		CREATE TABLE IF NOT EXISTS mcp_user_tokens (
+			server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+			user_id TEXT NOT NULL,
+			secret TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (server_id, user_id)
+		);
 	`);
 }
 
@@ -1268,7 +1277,7 @@ export function deleteAwsProfile(id: string): boolean {
 const mcpSecrets = (r: Row): McpSecrets => (r.secret ? (JSON.parse(decrypt(r.secret as string, `mcp:${r.id}`)) as McpSecrets) : {});
 
 function toMcpServer(r: Row): McpServer {
-	const c = JSON.parse((r.config as string) || '{}') as { command?: string; args?: string[]; url?: string; notion?: McpServer['notion'] };
+	const c = JSON.parse((r.config as string) || '{}') as { command?: string; args?: string[]; url?: string; notion?: McpServer['notion']; gateway?: McpServer['gateway'] };
 	const sec = mcpSecrets(r);
 	return {
 		id: r.id as string,
@@ -1278,6 +1287,7 @@ function toMcpServer(r: Row): McpServer {
 		args: c.args ?? [],
 		url: c.url ?? null,
 		notion: c.notion ?? null,
+		gateway: r.kind === 'gateway' ? (c.gateway ?? { identity: 'none', header: 'Authorization' }) : null,
 		secretKeys: [...(sec.token ? ['token'] : []), ...Object.keys(sec.env ?? {}), ...Object.keys(sec.headers ?? {})],
 		accountIds: JSON.parse((r.accounts as string) || '[]'),
 		enabled: !!r.enabled,
@@ -1299,9 +1309,10 @@ export function getMcpSecrets(id: string): McpSecrets {
 	return r ? mcpSecrets(r) : {};
 }
 
-export type McpServerInput = Pick<McpServer, 'name' | 'kind' | 'command' | 'args' | 'url' | 'notion' | 'accountIds' | 'enabled'>;
+export type McpServerInput = Pick<McpServer, 'name' | 'kind' | 'command' | 'args' | 'url' | 'notion' | 'accountIds' | 'enabled' | 'gateway'>;
 
-const mcpConfig = (i: McpServerInput) => JSON.stringify({ command: i.command ?? undefined, args: i.args.length ? i.args : undefined, url: i.url ?? undefined, notion: i.notion ?? undefined });
+const mcpConfig = (i: McpServerInput) =>
+	JSON.stringify({ command: i.command ?? undefined, args: i.args.length ? i.args : undefined, url: i.url ?? undefined, notion: i.notion ?? undefined, gateway: i.gateway ?? undefined });
 const sealMcp = (id: string, s: McpSecrets) => (s.token || Object.keys(s.env ?? {}).length || Object.keys(s.headers ?? {}).length ? encrypt(JSON.stringify(s), `mcp:${id}`) : null);
 
 export function createMcpServer(input: McpServerInput, secrets: McpSecrets): McpServer {
@@ -1322,6 +1333,28 @@ export function updateMcpServer(id: string, input: McpServerInput, secrets?: Mcp
 
 export function deleteMcpServer(id: string): boolean {
 	return db().prepare('DELETE FROM mcp_servers WHERE id = ?').run(id).changes > 0;
+}
+
+/** A person's own token for a gateway (null removes it). */
+export function setGatewayToken(serverId: string, userId: string, token: string | null) {
+	if (!token) {
+		db().prepare('DELETE FROM mcp_user_tokens WHERE server_id = ? AND user_id = ?').run(serverId, userId);
+		return;
+	}
+	db()
+		.prepare('INSERT INTO mcp_user_tokens (server_id, user_id, secret, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(server_id, user_id) DO UPDATE SET secret = excluded.secret, created_at = excluded.created_at')
+		.run(serverId, userId, encrypt(token, `mcp-user:${serverId}:${userId}`), now());
+}
+
+export function getGatewayToken(serverId: string, userId: string): string | null {
+	const r = db().prepare('SELECT secret FROM mcp_user_tokens WHERE server_id = ? AND user_id = ?').get(serverId, userId) as { secret: string } | undefined;
+	return r ? decrypt(r.secret, `mcp-user:${serverId}:${userId}`) : null;
+}
+
+/** The gateways a person has added their token for, and when. */
+export function myGatewayTokens(userId: string): Record<string, string> {
+	const rows = db().prepare('SELECT server_id, created_at FROM mcp_user_tokens WHERE user_id = ?').all(userId) as Row[];
+	return Object.fromEntries(rows.map((r) => [r.server_id as string, r.created_at as string]));
 }
 
 // ── Library: reply style ───────────────────────────────────────────────

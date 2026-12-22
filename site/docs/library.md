@@ -29,6 +29,18 @@ MCP servers give every Claude session the same tools. **Add a server**:
 
 Secrets are stored encrypted. They reach a session as a file only the session's user can read, passed to Claude with `--mcp-config`. **For sessions on** limits a server to some model accounts. Changes apply when Claude next starts in a session.
 
+### Gateways
+
+A gateway is one MCP URL in front of many tools: n8n workflows, Slack, Jira, internal APIs. It's run by a gateway such as IBM ContextForge or Obot, on your own servers. Add it under **Library → MCP servers → Gateway**, and give each model account its own under **For sessions on**, so Ironclad's sessions and Personal's reach different tools. The Accounts page lists each account's gateways.
+
+**Who's calling** says how the gateway knows whose session it is:
+
+- **Nobody in particular:** every session uses the shared headers, such as the organization's key.
+- **The session owner's email:** sent in a header (`X-Orbital-User` by default). Set the gateway to trust it only together with the shared key. Shared sessions and automations send no email.
+- **Each person's own token:** everyone adds theirs under **Accounts → Yours → Gateways**, and their sessions send it (`Authorization: Bearer …` by default). Someone without one gets the gateway only if the shared headers carry the same header. Otherwise their sessions don't get it, rather than calling as nobody.
+
+Changes apply when Claude next starts in a session.
+
 ## Reply style
 
 Orbital asks Claude to lead with the outcome, then what needs you, then short details, so long conversations stay easy to follow. Edit it under **Reply style**, or go **Back to Orbital's**. It applies when Claude next starts in a session.

@@ -26,10 +26,10 @@ export async function parseMcpInput(b: Record<string, unknown>, existing?: McpSe
 	if (name.toLowerCase() === ORBITAL_MCP) throw new BadRequest(`"${ORBITAL_MCP}" is Orbital's own: pick another name`);
 	if (listMcpServers().some((s) => s.name === name && s.id !== existing?.id)) throw new BadRequest(`There's already a server called "${name}"`);
 	const kind = b.kind ?? existing?.kind;
-	if (kind !== 'notion' && kind !== 'stdio' && kind !== 'http') throw new BadRequest('Pick Notion, a command or a URL');
+	if (kind !== 'notion' && kind !== 'stdio' && kind !== 'http' && kind !== 'gateway') throw new BadRequest('Pick Notion, a command, a URL or a gateway');
 	const accountIds = Array.isArray(b.accountIds) ? b.accountIds.filter((x): x is string => typeof x === 'string') : [];
 	for (const id of accountIds) if (!getAccount(id)) throw new BadRequest('Unknown model account');
-	const input: McpServerInput = { name, kind, command: null, args: [], url: null, notion: existing?.notion ?? null, accountIds, enabled: b.enabled !== false };
+	const input: McpServerInput = { name, kind, command: null, args: [], url: null, notion: existing?.notion ?? null, accountIds, enabled: b.enabled !== false, gateway: null };
 	let secrets: McpSecrets | undefined;
 
 	if (kind === 'notion') {
@@ -51,6 +51,12 @@ export async function parseMcpInput(b: Record<string, unknown>, existing?: McpSe
 		input.url = url;
 		const headers = pairs(b.headers, 'Headers');
 		if (headers) secrets = { headers };
+		if (kind === 'gateway') {
+			const identity = b.identity === 'email' || b.identity === 'personal' ? b.identity : 'none';
+			const header = str(b, 'identityHeader', { max: 64 }) || (identity === 'email' ? 'X-Orbital-User' : 'Authorization');
+			if (!MCP_KEY.test(header)) throw new BadRequest(`"${header}" isn't a valid header name`);
+			input.gateway = { identity, header };
+		}
 	}
 	// Changing what kind of server it is drops the old kind's secrets.
 	if (existing && existing.kind !== kind && !secrets) secrets = {};

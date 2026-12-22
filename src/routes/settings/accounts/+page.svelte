@@ -314,7 +314,31 @@
 	function details(a: ModelAccount): string {
 		const label = ACCOUNT_KINDS[a.kind].label;
 		const plan = a.plan && a.plan !== label && !/^[a-z_]+$/.test(a.plan) ? a.plan : null;
-		return [label, a.config.region, a.config.baseUrl, a.email, plan, a.checkedAt && `checked ${ago(a.checkedAt)}`].filter(Boolean).join(' · ');
+		// The Library servers (a gateway, say) only this account's sessions get, among others.
+		const mcp = (data.mcpByAccount[a.id] ?? []).map((m) => m.name);
+		return [label, a.config.region, a.config.baseUrl, a.email, plan, mcp.length && `MCP: ${mcp.join(', ')}`, a.checkedAt && `checked ${ago(a.checkedAt)}`].filter(Boolean).join(' · ');
+	}
+
+	// ── Gateways that take your own token ───────────────────────────────
+	let gwFor = $state<string | null>(null);
+	let gwToken = $state('');
+	async function saveGatewayToken(e: SubmitEvent, id: string) {
+		e.preventDefault();
+		try {
+			await api.put(`/api/library/mcp/${id}/token`, { token: gwToken.trim() });
+			toast('success', 'Saved your token', 'Your sessions use it from the next time Claude starts.');
+			gwFor = null;
+			gwToken = '';
+			await invalidateAll();
+		} catch (err) {
+			toast('error', "Couldn't save it", errorMessage(err));
+		}
+	}
+	async function removeGatewayToken(id: string, name: string) {
+		const ok = await confirmAction({ title: `Remove your ${name} token?`, body: 'Your sessions stop reaching it as you from the next time Claude starts.', confirmLabel: 'Remove', danger: true });
+		if (!ok) return;
+		await api.del(`/api/library/mcp/${id}/token`).catch((err) => toast('error', "Couldn't remove it", errorMessage(err)));
+		await invalidateAll();
 	}
 
 	// ── Profiles ────────────────────────────────────────────────────────
@@ -697,6 +721,37 @@
 				</div>
 				<MyNotion connection={data.myNotion} />
 			</div>
+			{#if data.gateways.length}
+				<!-- Gateways that ask each person for their own token: add yours, and your sessions reach it as you. -->
+				<div class="max-w-4xl 2xl:max-w-none">
+					<h3 class="mb-2 text-[0.8125rem] font-semibold">Gateways</h3>
+					<div class="card divide-y divide-border">
+						{#each data.gateways as g (g.id)}
+							{@const since = data.myGatewayTokens[g.id]}
+							<div class="flex flex-wrap items-center gap-3 px-4 py-3 text-[0.8125rem]">
+								<div class="min-w-0 flex-1 basis-60">
+									<p class="font-medium">{g.name}</p>
+									<p class="truncate text-xs text-muted-foreground">
+										{g.url}{g.accounts.length ? ` · for ${g.accounts.join(', ')} sessions` : ''}
+										· {since ? `your token since ${new Date(since).toLocaleDateString()}` : 'no token of yours yet'}
+									</p>
+								</div>
+								{#if gwFor === g.id}
+									<form class="flex w-full gap-2" onsubmit={(e) => saveGatewayToken(e, g.id)}>
+										<label class="sr-only" for="gw-{g.id}">Your token for {g.name}</label>
+										<input id="gw-{g.id}" class="input font-mono text-[0.8125rem]" type="password" autocomplete="off" placeholder="Your token for {g.name}" bind:value={gwToken} required />
+										<button class="btn btn-primary shrink-0">Save</button>
+										<button type="button" class="btn btn-ghost shrink-0" onclick={() => (gwFor = null)}>Cancel</button>
+									</form>
+								{:else}
+									<button class="btn btn-secondary btn-sm" onclick={() => ((gwFor = g.id), (gwToken = ''))}>{since ? 'Replace token' : 'Add your token'}</button>
+									{#if since}<button class="btn btn-ghost btn-icon btn-sm hover:text-danger" title="Remove your token" onclick={() => removeGatewayToken(g.id, g.name)}><Trash2 /></button>{/if}
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
 		</section>
 
 		{#if admin}

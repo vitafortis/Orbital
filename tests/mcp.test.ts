@@ -44,3 +44,26 @@ test('Library servers become the session\'s --mcp-config, secrets included, for 
 	// Updating without secrets keeps them.
 	assert.deepEqual(store.getMcpSecrets(notion.id), { token: 'ntn_secret' });
 });
+
+test('a gateway: one per model account, told who is calling as it asks', async () => {
+	const { mcpConfig, mcpEntry } = await import('#lib/mcp.ts');
+	const base = { id: 'g', name: 'tools', kind: 'gateway' as const, command: null, args: [], url: 'https://gw.ironclad.test/mcp', notion: null, secretKeys: [], accountIds: ['ironclad'], enabled: true, createdAt: '' };
+	const shared = { headers: { 'X-Gateway-Key': 'org-secret' } };
+	const nathan = { email: 'nathan@ironclad.test', token: 'tok-n' };
+
+	const none = { ...base, gateway: { identity: 'none' as const, header: 'Authorization' } };
+	assert.deepEqual(mcpEntry(none, shared, nathan), { type: 'http', url: base.url, headers: { 'X-Gateway-Key': 'org-secret' } });
+
+	const email = { ...base, gateway: { identity: 'email' as const, header: 'X-Orbital-User' } };
+	assert.equal(mcpEntry(email, shared, nathan)?.type === 'http' && (mcpEntry(email, shared, nathan) as { headers: Record<string, string> }).headers['X-Orbital-User'], 'nathan@ironclad.test');
+	assert.deepEqual((mcpEntry(email, shared, null) as { headers: Record<string, string> }).headers, { 'X-Gateway-Key': 'org-secret' }, 'a shared session: nobody');
+
+	const personal = { ...base, gateway: { identity: 'personal' as const, header: 'Authorization' } };
+	assert.equal((mcpEntry(personal, shared, nathan) as { headers: Record<string, string> }).headers.Authorization, 'Bearer tok-n');
+	assert.equal(mcpEntry(personal, shared, { email: 'x@y', token: null }), null, 'no token of theirs, no shared one: left out, not called as nobody');
+	assert.equal((mcpEntry(personal, { headers: { Authorization: 'Bearer org' } }, null) as { headers: Record<string, string> }).headers.Authorization, 'Bearer org', 'falls back to a shared Authorization');
+
+	// Ironclad's sessions get it; Personal's don't.
+	assert.deepEqual(Object.keys(mcpConfig([{ server: none, secrets: shared }], 'ironclad').mcpServers), ['tools']);
+	assert.deepEqual(Object.keys(mcpConfig([{ server: none, secrets: shared }], 'personal').mcpServers), []);
+});

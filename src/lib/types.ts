@@ -112,7 +112,15 @@ export interface GithubAccount {
  * integration token, or any server by command or URL. Secrets stay on the server; the browser
  * only sees which keys are set.
  */
-export type McpKind = 'notion' | 'stdio' | 'http';
+export type McpKind = 'notion' | 'stdio' | 'http' | 'gateway';
+
+/**
+ * How an MCP gateway (one URL in front of many tools: n8n, Slack, Jira…) knows who is calling:
+ * nobody in particular (its shared headers only); the session owner's email in a header the
+ * gateway trusts alongside its shared token; or each person's own token for it, which they add
+ * under Accounts → Yours, sent in a header (`Authorization: Bearer …` by default).
+ */
+export type GatewayIdentity = 'none' | 'email' | 'personal';
 export interface McpServer {
 	id: string;
 	/** The server's name in Claude Code ("notion"): letters, digits, "-" and "_". */
@@ -123,6 +131,8 @@ export interface McpServer {
 	args: string[];
 	/** http: the server's URL. */
 	url: string | null;
+	/** A gateway: how it knows who's calling, and the header that carries it. */
+	gateway: { identity: GatewayIdentity; header: string } | null;
 	/** Notion: the integration and workspace the token belongs to, as Notion reported them. */
 	notion: { bot: string | null; workspace: string | null } | null;
 	/** Names of the environment variables (stdio) or headers (http) set, without their values. */

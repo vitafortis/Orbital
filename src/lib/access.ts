@@ -61,7 +61,9 @@ const MEMBER = [
 	// Their own model sign-ins and GitHub connections (the endpoints make them theirs).
 	/^\/api\/model-accounts$/,
 	/^\/api\/github-accounts$/,
-	/^\/api\/github\/device(\/poll)?$/
+	/^\/api\/github\/device(\/poll)?$/,
+	// Their own token for a gateway that asks each person for one.
+	/^\/api\/library\/mcp\/[^/]+\/token$/
 ];
 const OWNED: [RegExp, Owned][] = [
 	[/^\/api\/sessions\/([^/]+)(?:\/|$)/, 'session'],

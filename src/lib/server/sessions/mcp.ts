@@ -7,7 +7,7 @@
 import { chmodSync, chownSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mcpConfig, ORBITAL_MCP } from '#lib/mcp.ts';
-import { getMcpSecrets, listMcpServers } from '../store.ts';
+import { getGatewayToken, getMcpSecrets, getUser, listMcpServers } from '../store.ts';
 import { ORB_MCP_FILE, ORB_MCP_SCRIPT } from './orb-mcp.ts';
 import { NOTION_BRIDGE_FILE, writeSessionNotion } from './notion.ts';
 import { metaDir } from './storage.ts';
@@ -27,8 +27,14 @@ function write(file: string, text: string, mode: number) {
 export function writeSessionMcp(sessionId: string, accountId: string, ownerId: string | null = null): string {
 	const dir = metaDir(sessionId);
 	write(join(dir, ORB_MCP_FILE), ORB_MCP_SCRIPT, 0o644);
+	// Gateways learn who's calling: the session's owner (none for shared sessions and automations).
+	const owner = ownerId ? getUser(ownerId) : undefined;
 	const config = mcpConfig(
-		listMcpServers().map((server) => ({ server, secrets: getMcpSecrets(server.id) })),
+		listMcpServers().map((server) => ({
+			server,
+			secrets: getMcpSecrets(server.id),
+			caller: owner && server.kind === 'gateway' ? { email: owner.email, token: getGatewayToken(server.id, owner.id) } : null
+		})),
 		accountId
 	);
 	config.mcpServers[ORBITAL_MCP] = { type: 'stdio', command: 'node', args: [`${IN_CONTAINER}/${ORB_MCP_FILE}`] };
